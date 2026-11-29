@@ -1,11 +1,11 @@
 import {
-  CATEGORIES,
   CURRENCIES,
   SUBCATEGORIES,
 } from './domain';
 import type {
   CurrencyCode,
   ExpenseCategory,
+  PresetExpenseCategory,
   SyncExpenseRecord,
   SyncMergeStats,
   SyncSnapshot,
@@ -68,13 +68,11 @@ function parseSyncExpense(raw: unknown): SyncExpenseRecord | null {
       ? item.quantity
       : 1;
   const unit = asNonEmptyString(item.unit) ?? 'item';
-  const category: ExpenseCategory =
-    typeof item.category === 'string' &&
-    (CATEGORIES as readonly string[]).includes(item.category)
-      ? (item.category as ExpenseCategory)
-      : 'Other';
+  const category: ExpenseCategory = asNonEmptyString(item.category) ?? 'Other';
   const subcategory =
-    asNonEmptyString(item.subcategory) ?? SUBCATEGORIES[category]?.[0] ?? 'General';
+    asNonEmptyString(item.subcategory) ??
+    SUBCATEGORIES[category as PresetExpenseCategory]?.[0] ??
+    'General';
   const notes = typeof item.notes === 'string' ? item.notes.trim() : '';
   const createdAt = normalizeIsoTimestamp(item.createdAt, new Date().toISOString());
   const updatedAt = normalizeIsoTimestamp(item.updatedAt, createdAt);
@@ -308,4 +306,24 @@ export function mergeSyncSnapshots(
       currencyAdopted,
     },
   };
+}
+
+const DEFAULT_TOMBSTONE_MAX_AGE_DAYS = 90;
+
+/** Removes soft-deleted expense tombstones older than `maxAgeDays` to keep sync payloads compact. */
+export function pruneSyncTombstones(
+  snapshot: SyncSnapshot,
+  maxAgeDays = DEFAULT_TOMBSTONE_MAX_AGE_DAYS,
+  now = new Date()
+): SyncSnapshot {
+  const cutoffMs = now.getTime() - maxAgeDays * 86_400_000;
+  const expenses = snapshot.expenses.filter((expense) => {
+    if (!expense.deletedAt) return true;
+    const deletedMs = Date.parse(expense.deletedAt);
+    return !Number.isFinite(deletedMs) || deletedMs >= cutoffMs;
+  });
+  if (expenses.length === snapshot.expenses.length) {
+    return snapshot;
+  }
+  return { ...snapshot, expenses };
 }

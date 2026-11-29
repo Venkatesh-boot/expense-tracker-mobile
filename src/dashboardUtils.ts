@@ -453,23 +453,36 @@ function buildCategoryBreakdown(
   monthExpenses: Expense[],
   monthTotal: number
 ): DashboardCategoryItem[] {
-  return CATEGORIES.map((category) => {
-    const items = monthExpenses.filter((expense) => expense.category === category);
-    const total = sumAmounts(items);
-    const subTotals = new Map<string, number>();
-    for (const item of items) {
-      subTotals.set(item.subcategory, (subTotals.get(item.subcategory) || 0) + item.amount);
+  const byCategory = new Map<ExpenseCategory, Expense[]>();
+  for (const preset of CATEGORIES) {
+    byCategory.set(preset, []);
+  }
+  for (const expense of monthExpenses) {
+    const existing = byCategory.get(expense.category);
+    if (existing) {
+      existing.push(expense);
+    } else {
+      byCategory.set(expense.category, [expense]);
     }
-    const topSubcategory =
-      [...subTotals.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
-    return {
-      category,
-      count: items.length,
-      total,
-      percent: monthTotal > 0 ? Math.round((total / monthTotal) * 100) : 0,
-      topSubcategory,
-    };
-  })
+  }
+
+  return [...byCategory.entries()]
+    .map(([category, items]) => {
+      const total = sumAmounts(items);
+      const subTotals = new Map<string, number>();
+      for (const item of items) {
+        subTotals.set(item.subcategory, (subTotals.get(item.subcategory) || 0) + item.amount);
+      }
+      const topSubcategory =
+        [...subTotals.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+      return {
+        category,
+        count: items.length,
+        total,
+        percent: monthTotal > 0 ? Math.round((total / monthTotal) * 100) : 0,
+        topSubcategory,
+      };
+    })
     .filter((item) => item.total > 0)
     .sort((a, b) => b.total - a.total);
 }

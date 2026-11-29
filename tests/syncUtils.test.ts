@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeSyncSnapshots, parseSyncSnapshot } from '../src/syncUtils.js';
+import { mergeSyncSnapshots, parseSyncSnapshot, pruneSyncTombstones } from '../src/syncUtils.js';
 import type { SyncExpenseRecord, SyncMemberRecord, SyncSnapshot } from '../src/domain.js';
 
 function makeMember(
@@ -157,5 +157,28 @@ test('parseSyncSnapshot validates payloads and defaults optional fields safely',
   assert.throws(
     () => parseSyncSnapshot({ app: 'other', syncVersion: 1 }),
     /incompatible sync format/
+  );
+});
+
+
+test('pruneSyncTombstones removes deleted expenses older than maxAgeDays while keeping active and recent ones', () => {
+  const snapshot: SyncSnapshot = {
+    app: 'family-expense-tracker',
+    syncVersion: 1,
+    deviceId: 'dev-1',
+    exportedAt: '2026-11-29T10:00:00.000Z',
+    currency: 'INR',
+    members: [makeMember('m1', 'Alex')],
+    expenses: [
+      makeExpense({ id: 'active', deletedAt: null }),
+      makeExpense({ id: 'recent-del', deletedAt: '2026-11-01T10:00:00.000Z' }),
+      makeExpense({ id: 'old-del', deletedAt: '2026-06-01T10:00:00.000Z' }),
+    ],
+  };
+
+  const pruned = pruneSyncTombstones(snapshot, 90, new Date('2026-11-29T10:00:00.000Z'));
+  assert.deepEqual(
+    pruned.expenses.map((e) => e.id),
+    ['active', 'recent-del']
   );
 });

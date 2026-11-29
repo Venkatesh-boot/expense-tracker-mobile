@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Expense, FamilyMember, Preferences } from '../models';
 import { useTheme, useThemedStyles } from '../theme';
 import type { ThemeColors } from '../theme';
@@ -17,6 +17,7 @@ type ExpensesScreenProps = {
 };
 
 const ALL_MEMBERS = '__all__';
+const PAGE_SIZE = 40;
 
 export function ExpensesScreen({
   expenses,
@@ -30,6 +31,11 @@ export function ExpensesScreen({
   const styles = useThemedStyles(createStyles);
   const [query, setQuery] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string>(ALL_MEMBERS);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [query, selectedMemberId]);
 
   const memberNames = useMemo(
     () => new Map(members.map((member) => [member.id, member.name])),
@@ -49,6 +55,17 @@ export function ExpensesScreen({
         .includes(search);
     });
   }, [expenses, memberNames, query, selectedMemberId]);
+
+  const visibleExpenses = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount]
+  );
+  const hasMore = visibleExpenses.length < filtered.length;
+  const loadMore = () => {
+    if (hasMore) {
+      setVisibleCount((prev) => Math.min(filtered.length, prev + PAGE_SIZE));
+    }
+  };
 
   const header = (
     <View>
@@ -94,11 +111,26 @@ export function ExpensesScreen({
   return (
     <View style={styles.flex}>
       <FlatList
-        data={filtered}
+        data={visibleExpenses}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.pageContent}
         keyboardShouldPersistTaps="handled"
+        initialNumToRender={15}
+        maxToRenderPerBatch={15}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.4}
         ListHeaderComponent={header}
+        ListFooterComponent={
+          hasMore ? (
+            <Pressable style={styles.loadMoreButton} onPress={loadMore} accessibilityRole="button">
+              <Text style={styles.loadMoreText}>
+                Showing {visibleExpenses.length} of {filtered.length} · Load more
+              </Text>
+            </Pressable>
+          ) : undefined
+        }
         ListEmptyComponent={
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>
@@ -116,7 +148,7 @@ export function ExpensesScreen({
             style={[
               styles.rowShell,
               index === 0 && styles.rowFirst,
-              index === filtered.length - 1 && styles.rowLast,
+              index === visibleExpenses.length - 1 && styles.rowLast,
             ]}
           >
             <ExpenseRow
@@ -125,7 +157,7 @@ export function ExpensesScreen({
               currency={preferences.currency}
               onPress={onSelectExpense}
               onDelete={onDeleteExpense}
-              last={index === filtered.length - 1}
+              last={index === visibleExpenses.length - 1}
             />
           </View>
         )}
@@ -147,6 +179,21 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     flex: { flex: 1 },
     pageContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 92 },
+    loadMoreButton: {
+      marginTop: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+    },
+    loadMoreText: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
     eyebrow: { color: colors.muted, fontSize: 10, fontWeight: '800', letterSpacing: 1.5, marginBottom: 6 },
     pageTitle: { color: colors.ink, fontSize: 26, fontWeight: '800', marginBottom: 4 },
     pageSubtitle: { color: colors.muted, fontSize: 13, marginBottom: 18 },

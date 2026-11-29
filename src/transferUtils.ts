@@ -1,10 +1,11 @@
-import { CATEGORIES, CURRENCIES, SUBCATEGORIES } from './domain';
+import { CURRENCIES, SUBCATEGORIES } from './domain';
 import type {
   BackupDocument,
   CurrencyCode,
   Expense,
   ExpenseCategory,
   FamilyMember,
+  PresetExpenseCategory,
 } from './domain';
 
 export const BACKUP_APP = 'family-expense-tracker';
@@ -153,7 +154,7 @@ function parseExpense(value: unknown): Expense {
     subcategory:
       typeof value.subcategory === 'string' && value.subcategory.trim()
         ? value.subcategory.trim()
-        : SUBCATEGORIES[value.category][0],
+        : (SUBCATEGORIES[value.category as PresetExpenseCategory]?.[0] ?? 'General'),
     date: value.date,
     paidBy: value.paidBy,
     notes: value.notes,
@@ -178,7 +179,7 @@ function isCurrency(value: unknown): value is CurrencyCode {
 }
 
 function isCategory(value: unknown): value is ExpenseCategory {
-  return typeof value === 'string' && CATEGORIES.includes(value as ExpenseCategory);
+  return isNonEmptyString(value, 60);
 }
 
 function isIsoDate(value: string): boolean {

@@ -11,7 +11,8 @@ import {
   View,
 } from 'react-native';
 import type { CurrencyCode, Preferences, ThemePreference } from '../models';
-import { CURRENCIES, CURRENCY_SYMBOLS, sanitizeQuantityInput } from '../models';
+import { buildCategoryList, CURRENCIES, CURRENCY_NAMES, CURRENCY_SYMBOLS, sanitizeQuantityInput } from '../models';
+import { Dropdown } from '../controls';
 import { useTheme, useThemedStyles } from '../theme';
 import type { ThemeColors } from '../theme';
 import { ChoiceChip } from '../components/ChoiceChip';
@@ -25,6 +26,12 @@ type SettingsScreenProps = {
   onExportCsv: () => Promise<void>;
   onImport: () => Promise<void>;
   onOpenSync: () => void;
+  onAddCustomCategory: (name: string) => Promise<string>;
+  onRenameCustomCategory: (oldName: string, newName: string) => Promise<void>;
+  onDeleteCustomCategory: (name: string) => Promise<void>;
+  onAddCustomSubcategory: (category: string, name: string) => Promise<string>;
+  onRenameCustomSubcategory: (category: string, oldName: string, newName: string) => Promise<void>;
+  onDeleteCustomSubcategory: (category: string, name: string) => Promise<void>;
 };
 
 export function SettingsScreen({
@@ -35,6 +42,12 @@ export function SettingsScreen({
   onExportCsv,
   onImport,
   onOpenSync,
+  onAddCustomCategory,
+  onRenameCustomCategory,
+  onDeleteCustomCategory,
+  onAddCustomSubcategory,
+  onRenameCustomSubcategory,
+  onDeleteCustomSubcategory,
 }: SettingsScreenProps) {
   const { colors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -47,6 +60,82 @@ export function SettingsScreen({
   const [saving, setSaving] = useState(false);
   const [transferring, setTransferring] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [subCategoryParent, setSubCategoryParent] = useState<string>('Groceries');
+  const [catEditor, setCatEditor] = useState<
+    | { mode: 'add-cat' }
+    | { mode: 'rename-cat'; oldName: string }
+    | { mode: 'add-sub'; category: string }
+    | { mode: 'rename-sub'; category: string; oldName: string }
+    | null
+  >(null);
+  const [catInput, setCatInput] = useState('');
+
+  const customCategories = preferences.customCategories ?? [];
+  const customSubcategoriesMap = preferences.customSubcategories ?? {};
+  const allCategories = buildCategoryList([], subCategoryParent, customCategories);
+  const customSubsForParent = customSubcategoriesMap[subCategoryParent] ?? [];
+
+  const submitCategoryEditor = async () => {
+    const trimmed = catInput.trim();
+    if (!trimmed) {
+      Alert.alert('Enter a name', 'Name cannot be empty.');
+      return;
+    }
+    if (!catEditor) return;
+    try {
+      if (catEditor.mode === 'add-cat') {
+        const added = await onAddCustomCategory(trimmed);
+        setSubCategoryParent(added);
+      } else if (catEditor.mode === 'rename-cat') {
+        await onRenameCustomCategory(catEditor.oldName, trimmed);
+        if (subCategoryParent === catEditor.oldName) {
+          setSubCategoryParent(trimmed);
+        }
+      } else if (catEditor.mode === 'add-sub') {
+        await onAddCustomSubcategory(catEditor.category, trimmed);
+      } else {
+        await onRenameCustomSubcategory(catEditor.category, catEditor.oldName, trimmed);
+      }
+      setCatEditor(null);
+      setCatInput('');
+    } catch (error) {
+      Alert.alert('Could not update', error instanceof Error ? error.message : 'Please try again.');
+    }
+  };
+
+  const confirmDeleteCategory = (name: string) => {
+    Alert.alert(
+      'Delete custom category?',
+      `Remove "${name}"? Any existing expenses in "${name}" will be moved to "Other".`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void onDeleteCustomCategory(name).then(() => {
+              if (subCategoryParent === name) setSubCategoryParent('Groceries');
+            });
+          },
+        },
+      ]
+    );
+  };
+
+  const confirmDeleteSubcategory = (category: string, name: string) => {
+    Alert.alert(
+      'Delete custom subcategory?',
+      `Remove "${name}" from ${category}? Any matching expenses will use the default subcategory.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => void onDeleteCustomSubcategory(category, name),
+        },
+      ]
+    );
+  };
 
   useEffect(() => {
     setDisplayName(preferences.displayName);
@@ -141,17 +230,15 @@ export function SettingsScreen({
             onPress={() => onSelectTheme('dark')}
           />
         </View>
-        <Text style={styles.inputLabel}>Currency</Text>
-        <View style={styles.chipWrap}>
-          {CURRENCIES.map((code) => (
-            <ChoiceChip
-              key={code}
-              label={code}
-              selected={currency === code}
-              onPress={() => setCurrency(code)}
-            />
-          ))}
-        </View>
+        <Dropdown
+          label="Currency"
+          value={currency}
+          options={CURRENCIES.map((code) => ({
+            label: `${code} — ${CURRENCY_NAMES[code]} (${CURRENCY_SYMBOLS[code].trim()})`,
+            value: code,
+          }))}
+          onChange={setCurrency}
+        />
         <Text style={styles.inputLabel}>
           Monthly budget ({CURRENCY_SYMBOLS[currency]}, optional)
         </Text>
@@ -165,6 +252,107 @@ export function SettingsScreen({
           inputMode="decimal"
           accessibilityLabel="Monthly budget"
         />
+      </View>
+
+      <SectionHeading title="Custom categories & subcategories" />
+      <View style={styles.card}>
+        <View style={styles.customHeaderRow}>
+          <Text style={styles.cardTitle}>Custom categories</Text>
+          <Pressable
+            style={styles.smallAddButton}
+            onPress={() => {
+              setCatInput('');
+              setCatEditor({ mode: 'add-cat' });
+            }}
+          >
+            <Text style={styles.smallAddButtonText}>+ Add</Text>
+          </Pressable>
+        </View>
+        {customCategories.length === 0 ? (
+          <Text style={styles.emptyCustomText}>
+            No custom categories yet. Add your own like Pets, Travel, or Hobbies.
+          </Text>
+        ) : (
+          <View style={styles.customList}>
+            {customCategories.map((cat) => (
+              <View key={cat} style={styles.customRow}>
+                <Text style={styles.customRowName} numberOfLines={1}>{cat}</Text>
+                <View style={styles.customRowActions}>
+                  <Pressable
+                    style={styles.customActionBtn}
+                    onPress={() => {
+                      setCatInput(cat);
+                      setCatEditor({ mode: 'rename-cat', oldName: cat });
+                    }}
+                  >
+                    <Text style={styles.customActionEdit}>Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.customActionBtn}
+                    onPress={() => confirmDeleteCategory(cat)}
+                  >
+                    <Text style={styles.customActionDelete}>Delete</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        <View style={styles.customDivider} />
+
+        <View style={styles.customHeaderRow}>
+          <Text style={styles.cardTitle}>Custom subcategories</Text>
+          <Pressable
+            style={styles.smallAddButton}
+            onPress={() => {
+              setCatInput('');
+              setCatEditor({ mode: 'add-sub', category: subCategoryParent });
+            }}
+          >
+            <Text style={styles.smallAddButtonText}>+ Add</Text>
+          </Pressable>
+        </View>
+        <Dropdown
+          label="For category"
+          value={subCategoryParent}
+          options={allCategories.map((cat) => ({ label: cat, value: cat }))}
+          onChange={setSubCategoryParent}
+        />
+        {customSubsForParent.length === 0 ? (
+          <Text style={styles.emptyCustomText}>
+            No custom subcategories under {subCategoryParent} yet.
+          </Text>
+        ) : (
+          <View style={styles.customList}>
+            {customSubsForParent.map((sub) => (
+              <View key={sub} style={styles.customRow}>
+                <Text style={styles.customRowName} numberOfLines={1}>{sub}</Text>
+                <View style={styles.customRowActions}>
+                  <Pressable
+                    style={styles.customActionBtn}
+                    onPress={() => {
+                      setCatInput(sub);
+                      setCatEditor({
+                        mode: 'rename-sub',
+                        category: subCategoryParent,
+                        oldName: sub,
+                      });
+                    }}
+                  >
+                    <Text style={styles.customActionEdit}>Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.customActionBtn}
+                    onPress={() => confirmDeleteSubcategory(subCategoryParent, sub)}
+                  >
+                    <Text style={styles.customActionDelete}>Delete</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
 
       <SectionHeading title="Backup & export" />
@@ -205,6 +393,49 @@ export function SettingsScreen({
         </Pressable>
       </View>
       </ScrollView>
+
+      <Modal
+        transparent
+        visible={catEditor !== null}
+        animationType="fade"
+        onRequestClose={() => setCatEditor(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCatEditor(null)} />
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              {catEditor?.mode === 'add-cat'
+                ? 'New custom category'
+                : catEditor?.mode === 'rename-cat'
+                  ? `Rename "${catEditor.oldName}"`
+                  : catEditor?.mode === 'add-sub'
+                    ? `New subcategory in ${catEditor.category}`
+                    : catEditor?.mode === 'rename-sub'
+                      ? `Rename "${catEditor.oldName}"`
+                      : ''}
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={catInput}
+              onChangeText={setCatInput}
+              placeholder="Enter name"
+              placeholderTextColor={colors.placeholder}
+              autoFocus
+              maxLength={40}
+              onSubmitEditing={() => void submitCategoryEditor()}
+              returnKeyType="done"
+            />
+            <View style={styles.transferButtons}>
+              <Pressable style={styles.secondaryButton} onPress={() => setCatEditor(null)}>
+                <Text style={styles.secondaryButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={styles.primaryButton} onPress={() => void submitCategoryEditor()}>
+                <Text style={styles.primaryButtonText}>Save</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         transparent
@@ -303,4 +534,42 @@ const createStyles = (colors: ThemeColors) =>
     modalTitle: { color: colors.ink, fontSize: 17, fontWeight: '800' },
     modalScroll: { maxHeight: 300 },
     modalBody: { color: colors.muted, fontSize: 13, lineHeight: 20 },
+    customHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4,
+    },
+    smallAddButton: {
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 9,
+      backgroundColor: colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+    },
+    smallAddButtonText: { color: colors.primary, fontSize: 11, fontWeight: '800' },
+    emptyCustomText: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 4 },
+    customList: { marginTop: 8, gap: 6 },
+    customRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.background,
+      borderRadius: 11,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    customRowName: { flex: 1, color: colors.ink, fontSize: 13, fontWeight: '700' },
+    customRowActions: { flexDirection: 'row', gap: 10 },
+    customActionBtn: { paddingHorizontal: 4, paddingVertical: 2 },
+    customActionEdit: { color: colors.primary, fontSize: 12, fontWeight: '800' },
+    customActionDelete: { color: colors.danger, fontSize: 12, fontWeight: '800' },
+    customDivider: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginVertical: 14,
+    },
   });

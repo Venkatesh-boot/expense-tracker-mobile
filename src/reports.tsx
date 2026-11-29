@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CATEGORIES, CURRENCY_SYMBOLS, displayDate, formatMoney, SUBCATEGORIES, todayString } from './models';
-import type { CurrencyCode, Expense, ExpenseCategory, FamilyMember } from './models';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { buildCategoryList, CATEGORIES, displayDate, formatCompactMoney, formatMoney, SUBCATEGORIES, todayString } from './models';
+import type { CurrencyCode, Expense, ExpenseCategory, FamilyMember, PresetExpenseCategory } from './models';
 import { DatePickerField, Dropdown } from './controls';
 import type { DropdownOption } from './controls';
 import {
@@ -20,6 +20,7 @@ import { ExpenseRow } from './components/ExpenseRow';
 import { SectionHeading } from './components/SectionHeading';
 
 const ALL = '__all__';
+const DAY_PAGE_SIZE = 15;
 const RANGE_CHIPS: { label: string; value: ReportRange }[] = [
   { label: 'Today', value: 'day' },
   { label: 'Week', value: 'week' },
@@ -42,12 +43,16 @@ export function ReportsScreen({
   expenses,
   members,
   currency,
+  customCategories,
+  customSubcategories,
   onSelectExpense,
   onDeleteExpense,
 }: {
   expenses: Expense[];
   members: FamilyMember[];
   currency: CurrencyCode;
+  customCategories?: string[];
+  customSubcategories?: Record<string, string[]>;
   onSelectExpense?: (expense: Expense) => void;
   onDeleteExpense?: (expense: Expense) => void;
 }) {
@@ -64,6 +69,11 @@ export function ReportsScreen({
   const [dimension, setDimension] = useState<ChartDimension>('trend');
   const [dayExpandOverrides, setDayExpandOverrides] = useState<Record<string, boolean>>({});
   const [expandAllMode, setExpandAllMode] = useState<boolean | null>(null);
+  const [visibleDayCount, setVisibleDayCount] = useState(DAY_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleDayCount(DAY_PAGE_SIZE);
+  }, [range, category, subcategory, memberId, product]);
 
   const memberNames = useMemo(
     () => new Map(members.map((member) => [member.id, member.name])),
@@ -75,16 +85,27 @@ export function ReportsScreen({
     [range, customEnd, customStart]
   );
 
+  const categoryList = useMemo(
+    () => buildCategoryList(expenses, undefined, customCategories),
+    [customCategories, expenses]
+  );
+
   const availableSubcategories = useMemo(() => {
     const base =
       category === ALL
-        ? Object.values(SUBCATEGORIES).flat()
-        : SUBCATEGORIES[category as ExpenseCategory];
+        ? [
+            ...Object.values(SUBCATEGORIES).flat(),
+            ...Object.values(customSubcategories ?? {}).flat(),
+          ]
+        : [
+            ...(SUBCATEGORIES[category as PresetExpenseCategory] ?? []),
+            ...(customSubcategories?.[category] ?? []),
+          ];
     const fromExpenses = expenses
       .filter((expense) => category === ALL || expense.category === category)
       .map((expense) => expense.subcategory);
     return Array.from(new Set([...base, ...fromExpenses]));
-  }, [category, expenses]);
+  }, [category, customSubcategories, expenses]);
 
   const inDateRange = useMemo(
     () => expenses.filter((expense) => expense.date >= bounds.start && expense.date <= bounds.end),
@@ -112,6 +133,16 @@ export function ReportsScreen({
   );
 
   const dayGroups = useMemo(() => groupExpensesByDay(filtered), [filtered]);
+  const visibleDayGroups = useMemo(
+    () => dayGroups.slice(0, visibleDayCount),
+    [dayGroups, visibleDayCount]
+  );
+  const hasMoreDays = visibleDayGroups.length < dayGroups.length;
+  const loadMoreDays = () => {
+    if (hasMoreDays) {
+      setVisibleDayCount((prev) => Math.min(dayGroups.length, prev + DAY_PAGE_SIZE));
+    }
+  };
   const metrics = useMemo(
     () => buildReportMetrics(filtered, dayGroups, memberNames),
     [dayGroups, filtered, memberNames]
@@ -178,12 +209,8 @@ export function ReportsScreen({
     setDayExpandOverrides({});
   };
 
-  return (
-    <ScrollView
-      contentContainerStyle={styles.page}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-    >
+  const listHeader = (
+    <>
       <Text style={styles.eyebrow}>YOUR FAMILY WALLET</Text>
       <Text style={styles.title}>Reports</Text>
       <Text style={styles.subtitle}>
@@ -262,7 +289,7 @@ export function ReportsScreen({
             value={category}
             options={[
               ALL_OPTION,
-              ...CATEGORIES.map((value) => ({
+              ...categoryList.map((value) => ({
                 label: value,
                 value,
                 icon: getCategoryIcon(value),
@@ -351,82 +378,18 @@ export function ReportsScreen({
         action={dayGroups.length > 1 ? (allExpanded ? 'Collapse all' : 'Expand all') : undefined}
         onAction={dayGroups.length > 1 ? toggleExpandAll : undefined}
       />
+    </>
+  );
 
-      {dayGroups.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>No expenses in this period</Text>
-          <Text style={styles.emptyText}>Try choosing another period or clearing active filters.</Text>
-        </View>
-      ) : (
-        <View style={styles.dayGroupsList}>
-          {dayGroups.map((group, idx) => {
-            const expanded = isDayExpanded(group.date, idx);
-            const dayLabelPrefix = group.isToday
-              ? 'Today · '
-              : group.isYesterday
-                ? 'Yesterday · '
-                : '';
-            return (
-              <View key={group.date} style={styles.dayCard}>
-                <Pressable
-                  style={styles.dayHeader}
-                  onPress={() => toggleDay(group.date, idx)}
-                  accessibilityRole="button"
-                >
-                  <View style={styles.dayHeaderTop}>
-                    <View style={styles.flex}>
-                      <View style={styles.dayTitleRow}>
-                        <Text style={styles.dayTitle}>
-                          {dayLabelPrefix}
-                          {group.weekday ? `${group.weekday}, ` : ''}
-                          {group.label}
-                        </Text>
-                        <View style={styles.dayCountBadge}>
-                          <Text style={styles.dayCountText}>
-                            {group.count} {group.count === 1 ? 'item' : 'items'}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                    <View style={styles.dayAmountBlock}>
-                      <Text style={styles.dayAmount}>{formatMoney(group.total, currency)}</Text>
-                      <Text style={styles.dayPercent}>
-                        {group.percentOfTotal}% · {expanded ? 'Hide' : 'Show'}
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.dayBarTrack}>
-                    <View
-                      style={[
-                        styles.dayBarFill,
-                        { width: `${Math.max(4, (group.total / peakDayTotal) * 100)}%` },
-                      ]}
-                    />
-                  </View>
-                </Pressable>
-
-                {expanded ? (
-                  <View style={styles.dayItemsWrap}>
-                    {group.items.map((item, itemIdx) => (
-                      <ExpenseRow
-                        key={item.id}
-                        expense={item}
-                        memberName={memberNames.get(item.paidBy) || 'Family'}
-                        currency={currency}
-                        onPress={onSelectExpense}
-                        onDelete={onDeleteExpense}
-                        hideDate
-                        last={itemIdx === group.items.length - 1}
-                      />
-                    ))}
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
-        </View>
-      )}
-
+  const listFooter = (
+    <>
+      {hasMoreDays ? (
+        <Pressable style={styles.loadMoreDaysBtn} onPress={loadMoreDays} accessibilityRole="button">
+          <Text style={styles.loadMoreDaysText}>
+            Load more days ({dayGroups.length - visibleDayGroups.length} remaining)
+          </Text>
+        </Pressable>
+      ) : null}
       <SectionHeading title="Breakdown chart" />
       <View style={styles.chartCard}>
         <ScrollView
@@ -484,17 +447,104 @@ export function ReportsScreen({
           </View>
         )}
       </View>
-    </ScrollView>
+    </>
+  );
+
+  return (
+    <FlatList
+      data={visibleDayGroups}
+      keyExtractor={(item) => item.date}
+      contentContainerStyle={styles.page}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={6}
+      maxToRenderPerBatch={8}
+      windowSize={7}
+      removeClippedSubviews={Platform.OS === 'android'}
+      onEndReached={loadMoreDays}
+      onEndReachedThreshold={0.4}
+      ListHeaderComponent={listHeader}
+      ListFooterComponent={listFooter}
+      ItemSeparatorComponent={() => <View style={styles.dayGroupGap} />}
+      ListEmptyComponent={
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>No expenses in this period</Text>
+          <Text style={styles.emptyText}>Try choosing another period or clearing active filters.</Text>
+        </View>
+      }
+      renderItem={({ item: group, index: idx }) => {
+        const expanded = isDayExpanded(group.date, idx);
+        const dayLabelPrefix = group.isToday
+          ? 'Today · '
+          : group.isYesterday
+            ? 'Yesterday · '
+            : '';
+        return (
+          <View style={styles.dayCard}>
+            <Pressable
+              style={styles.dayHeader}
+              onPress={() => toggleDay(group.date, idx)}
+              accessibilityRole="button"
+            >
+              <View style={styles.dayHeaderTop}>
+                <View style={styles.flex}>
+                  <View style={styles.dayTitleRow}>
+                    <Text style={styles.dayTitle}>
+                      {dayLabelPrefix}
+                      {group.weekday ? `${group.weekday}, ` : ''}
+                      {group.label}
+                    </Text>
+                    <View style={styles.dayCountBadge}>
+                      <Text style={styles.dayCountText}>
+                        {group.count} {group.count === 1 ? 'item' : 'items'}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+                <View style={styles.dayAmountBlock}>
+                  <Text style={styles.dayAmount}>{formatMoney(group.total, currency)}</Text>
+                  <Text style={styles.dayPercent}>
+                    {group.percentOfTotal}% · {expanded ? 'Hide' : 'Show'}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.dayBarTrack}>
+                <View
+                  style={[
+                    styles.dayBarFill,
+                    { width: `${Math.max(4, (group.total / peakDayTotal) * 100)}%` },
+                  ]}
+                />
+              </View>
+            </Pressable>
+
+            {expanded ? (
+              <View style={styles.dayItemsWrap}>
+                {group.items.map((item, itemIdx) => (
+                  <ExpenseRow
+                    key={item.id}
+                    expense={item}
+                    memberName={memberNames.get(item.paidBy) || 'Family'}
+                    currency={currency}
+                    onPress={onSelectExpense}
+                    onDelete={onDeleteExpense}
+                    hideDate
+                    last={itemIdx === group.items.length - 1}
+                  />
+                ))}
+              </View>
+            ) : null}
+          </View>
+        );
+      }}
+    />
   );
 }
 
 // ─── Month Comparison Sub-Component ─────────────────────────────────────────
 
 function formatShortMoney(amount: number, currency: CurrencyCode): string {
-  const symbol = CURRENCY_SYMBOLS[currency];
-  if (amount >= 100_000) return `${symbol}${(amount / 100_000).toFixed(1)}L`;
-  if (amount >= 1000) return `${symbol}${(amount / 1000).toFixed(1)}k`;
-  return `${symbol}${Math.round(amount)}`;
+  return formatCompactMoney(amount, currency);
 }
 
 function MonthCompareSection({
@@ -877,7 +927,18 @@ const createStyles = (colors: ThemeColors) =>
     kpiTileValue: { color: colors.ink, fontSize: 13, fontWeight: '800', marginTop: 4 },
     kpiTileSub: { color: colors.muted, fontSize: 10, marginTop: 2 },
 
-    dayGroupsList: { gap: 10 },
+    dayGroupGap: { height: 10 },
+    loadMoreDaysBtn: {
+      marginTop: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+    },
+    loadMoreDaysText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
     dayCard: {
       backgroundColor: colors.surface,
       borderRadius: 17,
@@ -966,110 +1027,6 @@ const createStyles = (colors: ThemeColors) =>
     empty: { paddingVertical: 24, alignItems: 'center' },
     emptyTitle: { color: colors.ink, fontWeight: '800', fontSize: 13, marginBottom: 5 },
     emptyText: { color: colors.muted, fontSize: 11, textAlign: 'center' },
-
-    vChartWrap: { marginTop: 14, gap: 12 },
-    vCompareBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      backgroundColor: colors.surfaceTint,
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      gap: 10,
-    },
-    vCompareBannerTitle: { color: colors.ink, fontSize: 13, fontWeight: '800' },
-    vCompareBannerSub: { color: colors.muted, fontSize: 11, fontWeight: '700', marginTop: 2 },
-    vDeltaPill: {
-      backgroundColor: colors.surface,
-      borderRadius: 9,
-      paddingHorizontal: 9,
-      paddingVertical: 5,
-    },
-    vDeltaPillText: { color: colors.muted, fontSize: 10, fontWeight: '800' },
-    vBarsRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-      gap: 8,
-      paddingTop: 6,
-      paddingBottom: 4,
-    },
-    vBarCol: {
-      width: 52,
-      alignItems: 'center',
-      paddingVertical: 6,
-      paddingHorizontal: 4,
-      borderRadius: 12,
-      gap: 5,
-    },
-    vBarColSelected: {
-      backgroundColor: colors.primaryLight,
-    },
-    vBarValue: { color: colors.muted, fontSize: 9, fontWeight: '700' },
-    vBarTrack: {
-      height: 124,
-      justifyContent: 'flex-end',
-      alignItems: 'center',
-    },
-    vBarFill: {
-      width: 24,
-      borderRadius: 7,
-    },
-    vBarLabel: { color: colors.muted, fontSize: 10, fontWeight: '700' },
-    vBarLabelActive: { color: colors.primary, fontWeight: '800' },
-    vBarDelta: { color: colors.muted, fontSize: 9, fontWeight: '800' },
-    vChartHint: { color: colors.muted, fontSize: 10, textAlign: 'center' },
-
-    vYearBarsRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-      justifyContent: 'space-around',
-      gap: 10,
-      paddingTop: 6,
-    },
-    vYearCol: {
-      flex: 1,
-      maxWidth: 96,
-      alignItems: 'center',
-      paddingVertical: 8,
-      paddingHorizontal: 6,
-      borderRadius: 14,
-      gap: 5,
-    },
-    vYearBarFill: {
-      width: 34,
-      borderRadius: 9,
-    },
-    vYearSubWrap: {
-      marginTop: 4,
-      paddingTop: 12,
-      borderTopWidth: 1,
-      borderTopColor: colors.border,
-      gap: 8,
-    },
-    vYearSubTitle: { color: colors.ink, fontSize: 11, fontWeight: '800' },
-    vSubBarsRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-end',
-      gap: 6,
-      paddingBottom: 2,
-    },
-    vSubBarCol: {
-      width: 40,
-      alignItems: 'center',
-      gap: 4,
-    },
-    vSubBarValue: { color: colors.muted, fontSize: 8, fontWeight: '700' },
-    vSubBarTrack: {
-      height: 70,
-      justifyContent: 'flex-end',
-      alignItems: 'center',
-    },
-    vSubBarFill: {
-      width: 16,
-      borderRadius: 5,
-    },
-    vSubBarLabel: { color: colors.muted, fontSize: 9, fontWeight: '700' },
 
     vChartWrap: { marginTop: 14, gap: 12 },
     vCompareBanner: {

@@ -9,9 +9,10 @@ export const CATEGORIES = [
   'Other',
 ] as const;
 
-export type ExpenseCategory = (typeof CATEGORIES)[number];
+export type PresetExpenseCategory = (typeof CATEGORIES)[number];
+export type ExpenseCategory = PresetExpenseCategory | (string & {});
 
-export const SUBCATEGORIES: Record<ExpenseCategory, readonly string[]> = {
+export const SUBCATEGORIES: Record<PresetExpenseCategory, readonly string[]> = {
   Groceries: [
     'Vegetables',
     'Fruits',
@@ -101,15 +102,59 @@ export const SUBCATEGORIES: Record<ExpenseCategory, readonly string[]> = {
   ],
 };
 
-/** Returns subcategory options for a category, preserving any legacy value on an existing expense. */
+/** Builds category options combining presets, saved custom categories, categories used in expenses, and an optional current value. */
+export function buildCategoryList(
+  expenses: readonly { category: string }[] = [],
+  currentCategory?: string,
+  customCategories: readonly string[] = []
+): string[] {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  const add = (value?: string) => {
+    const trimmed = value?.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(trimmed);
+  };
+  for (const preset of CATEGORIES) add(preset);
+  for (const custom of customCategories) add(custom);
+  for (const expense of expenses) add(expense.category);
+  add(currentCategory);
+  return list;
+}
+
+/** Returns subcategory options for a category, preserving saved custom values and expense values. */
 export function buildSubcategoryList(
   category: ExpenseCategory,
-  currentSubcategory?: string
+  currentSubcategory?: string,
+  expenses: readonly { category: string; subcategory: string }[] = [],
+  customSubcategories: Readonly<Record<string, readonly string[]>> = {}
 ): string[] {
-  const list: string[] = [...SUBCATEGORIES[category]];
-  const trimmed = currentSubcategory?.trim();
-  if (trimmed && !list.includes(trimmed)) {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  const add = (value?: string) => {
+    const trimmed = value?.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
     list.push(trimmed);
+  };
+  const presets = SUBCATEGORIES[category as PresetExpenseCategory] ?? [];
+  for (const preset of presets) add(preset);
+  const customList = customSubcategories[category] ?? [];
+  for (const custom of customList) add(custom);
+  const targetCat = category.trim().toLowerCase();
+  for (const expense of expenses) {
+    if (expense.category.trim().toLowerCase() === targetCat) {
+      add(expense.subcategory);
+    }
+  }
+  add(currentSubcategory);
+  if (list.length === 0) {
+    list.push('General');
   }
   return list;
 }
@@ -254,7 +299,39 @@ export function filterProductSuggestions(
   return [...prefixMatches, ...substringMatches].slice(0, limit);
 }
 
-export type CurrencyCode = 'INR' | 'USD' | 'EUR' | 'GBP';
+export type CurrencyCode =
+  | 'INR'
+  | 'USD'
+  | 'EUR'
+  | 'GBP'
+  | 'AED'
+  | 'SAR'
+  | 'QAR'
+  | 'KWD'
+  | 'OMR'
+  | 'SGD'
+  | 'MYR'
+  | 'JPY'
+  | 'CNY'
+  | 'HKD'
+  | 'TWD'
+  | 'KRW'
+  | 'THB'
+  | 'IDR'
+  | 'PHP'
+  | 'VND'
+  | 'CAD'
+  | 'AUD'
+  | 'NZD'
+  | 'CHF'
+  | 'SEK'
+  | 'NOK'
+  | 'DKK'
+  | 'PLN'
+  | 'TRY'
+  | 'BRL'
+  | 'MXN'
+  | 'ZAR';
 export type ThemeMode = 'light' | 'dark';
 export type ThemePreference = 'auto' | ThemeMode;
 
@@ -315,6 +392,8 @@ export type Preferences = {
   selfId: string;
   monthlyBudget?: number;
   theme?: ThemePreference;
+  customCategories?: string[];
+  customSubcategories?: Record<string, string[]>;
 };
 
 export type BackupDocument = {
@@ -354,13 +433,109 @@ export type SyncMergeStats = {
   currencyAdopted: boolean;
 };
 
-export const CURRENCIES: CurrencyCode[] = ['INR', 'USD', 'EUR', 'GBP'];
+export const CURRENCIES: CurrencyCode[] = [
+  'INR',
+  'USD',
+  'EUR',
+  'GBP',
+  'AED',
+  'SAR',
+  'QAR',
+  'KWD',
+  'OMR',
+  'SGD',
+  'MYR',
+  'JPY',
+  'CNY',
+  'HKD',
+  'TWD',
+  'KRW',
+  'THB',
+  'IDR',
+  'PHP',
+  'VND',
+  'CAD',
+  'AUD',
+  'NZD',
+  'CHF',
+  'SEK',
+  'NOK',
+  'DKK',
+  'PLN',
+  'TRY',
+  'BRL',
+  'MXN',
+  'ZAR',
+];
+
+export const CURRENCY_NAMES: Record<CurrencyCode, string> = {
+  INR: 'Indian Rupee',
+  USD: 'US Dollar',
+  EUR: 'Euro',
+  GBP: 'British Pound',
+  AED: 'UAE Dirham',
+  SAR: 'Saudi Riyal',
+  QAR: 'Qatari Riyal',
+  KWD: 'Kuwaiti Dinar',
+  OMR: 'Omani Rial',
+  SGD: 'Singapore Dollar',
+  MYR: 'Malaysian Ringgit',
+  JPY: 'Japanese Yen',
+  CNY: 'Chinese Yuan',
+  HKD: 'Hong Kong Dollar',
+  TWD: 'New Taiwan Dollar',
+  KRW: 'South Korean Won',
+  THB: 'Thai Baht',
+  IDR: 'Indonesian Rupiah',
+  PHP: 'Philippine Peso',
+  VND: 'Vietnamese Dong',
+  CAD: 'Canadian Dollar',
+  AUD: 'Australian Dollar',
+  NZD: 'New Zealand Dollar',
+  CHF: 'Swiss Franc',
+  SEK: 'Swedish Krona',
+  NOK: 'Norwegian Krone',
+  DKK: 'Danish Krone',
+  PLN: 'Polish Zloty',
+  TRY: 'Turkish Lira',
+  BRL: 'Brazilian Real',
+  MXN: 'Mexican Peso',
+  ZAR: 'South African Rand',
+};
 
 export const CURRENCY_SYMBOLS: Record<CurrencyCode, string> = {
   INR: '₹',
   USD: '$',
   EUR: '€',
   GBP: '£',
+  AED: 'AED ',
+  SAR: 'SAR ',
+  QAR: 'QAR ',
+  KWD: 'KD ',
+  OMR: 'OMR ',
+  SGD: 'S$',
+  MYR: 'RM',
+  JPY: '¥',
+  CNY: 'CN¥',
+  HKD: 'HK$',
+  TWD: 'NT$',
+  KRW: '₩',
+  THB: '฿',
+  IDR: 'Rp',
+  PHP: '₱',
+  VND: '₫',
+  CAD: 'C$',
+  AUD: 'A$',
+  NZD: 'NZ$',
+  CHF: 'CHF ',
+  SEK: 'kr ',
+  NOK: 'NOK ',
+  DKK: 'DKK ',
+  PLN: 'zł',
+  TRY: '₺',
+  BRL: 'R$',
+  MXN: 'MX$',
+  ZAR: 'R',
 };
 
 export const CURRENCY_LOCALES: Record<CurrencyCode, string> = {
@@ -368,7 +543,38 @@ export const CURRENCY_LOCALES: Record<CurrencyCode, string> = {
   USD: 'en-US',
   EUR: 'en-IE',
   GBP: 'en-GB',
+  AED: 'en-AE',
+  SAR: 'en-SA',
+  QAR: 'en-QA',
+  KWD: 'en-KW',
+  OMR: 'en-OM',
+  SGD: 'en-SG',
+  MYR: 'en-MY',
+  JPY: 'ja-JP',
+  CNY: 'zh-CN',
+  HKD: 'en-HK',
+  TWD: 'zh-TW',
+  KRW: 'ko-KR',
+  THB: 'th-TH',
+  IDR: 'id-ID',
+  PHP: 'en-PH',
+  VND: 'vi-VN',
+  CAD: 'en-CA',
+  AUD: 'en-AU',
+  NZD: 'en-NZ',
+  CHF: 'de-CH',
+  SEK: 'sv-SE',
+  NOK: 'nb-NO',
+  DKK: 'da-DK',
+  PLN: 'pl-PL',
+  TRY: 'tr-TR',
+  BRL: 'pt-BR',
+  MXN: 'es-MX',
+  ZAR: 'en-ZA',
 };
+
+const ZERO_DECIMAL_CURRENCIES = new Set<CurrencyCode>(['JPY', 'KRW', 'VND', 'IDR']);
+const THREE_DECIMAL_CURRENCIES = new Set<CurrencyCode>(['KWD', 'OMR']);
 
 /** Returns the formatting locale associated with a currency code. */
 export function getCurrencyLocale(currency: CurrencyCode): string {
@@ -378,10 +584,30 @@ export function getCurrencyLocale(currency: CurrencyCode): string {
 export function formatMoney(amount: number, currency: CurrencyCode): string {
   const symbol = CURRENCY_SYMBOLS[currency];
   const locale = getCurrencyLocale(currency);
+  const decimals = ZERO_DECIMAL_CURRENCIES.has(currency)
+    ? 0
+    : THREE_DECIMAL_CURRENCIES.has(currency)
+      ? 3
+      : 2;
   return `${symbol}${amount.toLocaleString(locale, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   })}`;
+}
+
+/** Formats large amounts compactly for chart labels (uses L for INR, M/k elsewhere). */
+export function formatCompactMoney(amount: number, currency: CurrencyCode): string {
+  const symbol = CURRENCY_SYMBOLS[currency];
+  if (currency === 'INR' && amount >= 100_000) {
+    return `${symbol}${(amount / 100_000).toFixed(1)}L`;
+  }
+  if (amount >= 1_000_000) {
+    return `${symbol}${(amount / 1_000_000).toFixed(1)}M`;
+  }
+  if (amount >= 1_000) {
+    return `${symbol}${(amount / 1_000).toFixed(1)}k`;
+  }
+  return `${symbol}${Math.round(amount)}`;
 }
 
 export function todayString(now = new Date()): string {

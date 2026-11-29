@@ -17,15 +17,21 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
+  addCustomCategory,
+  addCustomSubcategory,
   addExpense,
   addExpenses,
   addMember,
+  deleteCustomCategory,
+  deleteCustomSubcategory,
   initializeDatabase,
   loadExpenses,
   loadMembers,
   loadPreferences,
   removeExpense,
   removeMember,
+  renameCustomCategory,
+  renameCustomSubcategory,
   renameMember,
   savePreferences,
   updateExpense,
@@ -458,6 +464,16 @@ function AppShell({
                       onSave={saveNewExpenses}
                       onUpdate={saveEditedExpense}
                       onScanReceipt={scanReceipt}
+                      onAddCustomCategory={async (name) => {
+                        const resolved = await addCustomCategory(name);
+                        await refresh();
+                        return resolved;
+                      }}
+                      onAddCustomSubcategory={async (category, name) => {
+                        const resolved = await addCustomSubcategory(category, name);
+                        await refresh();
+                        return resolved;
+                      }}
                     />
                   )}
                   {screen === 'family' && (
@@ -483,6 +499,8 @@ function AppShell({
                       expenses={expenses}
                       members={members}
                       currency={preferences.currency}
+                      customCategories={preferences.customCategories}
+                      customSubcategories={preferences.customSubcategories}
                       onSelectExpense={setSelectedExpense}
                       onDeleteExpense={confirmDeleteExpense}
                     />
@@ -505,6 +523,32 @@ function AppShell({
                       onExportCsv={exportCsv}
                       onImport={handleImport}
                       onOpenSync={() => setScreen('sync')}
+                      onAddCustomCategory={async (name) => {
+                        const resolved = await addCustomCategory(name);
+                        await refresh();
+                        return resolved;
+                      }}
+                      onRenameCustomCategory={async (oldName, newName) => {
+                        await renameCustomCategory(oldName, newName);
+                        await refresh();
+                      }}
+                      onDeleteCustomCategory={async (name) => {
+                        await deleteCustomCategory(name);
+                        await refresh();
+                      }}
+                      onAddCustomSubcategory={async (category, name) => {
+                        const resolved = await addCustomSubcategory(category, name);
+                        await refresh();
+                        return resolved;
+                      }}
+                      onRenameCustomSubcategory={async (category, oldName, newName) => {
+                        await renameCustomSubcategory(category, oldName, newName);
+                        await refresh();
+                      }}
+                      onDeleteCustomSubcategory={async (category, name) => {
+                        await deleteCustomSubcategory(category, name);
+                        await refresh();
+                      }}
                     />
                   )}
                 </View>

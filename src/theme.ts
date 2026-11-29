@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useMemo } from 'react';
-import type { ExpenseCategory, ThemeMode } from './domain';
+import type { PresetExpenseCategory, ThemeMode } from './domain';
 
 export const LIGHT_COLORS = {
   ink: '#0F172A',
@@ -75,7 +75,7 @@ export const DARK_COLORS: ThemeColors = {
 
 export const COLORS = LIGHT_COLORS;
 
-export const LIGHT_CATEGORY_COLORS: Record<ExpenseCategory, { bg: string; fg: string }> = {
+export const LIGHT_CATEGORY_COLORS: Record<PresetExpenseCategory, { bg: string; fg: string }> = {
   Groceries: { bg: '#D1FAE5', fg: '#047857' },
   Food: { bg: '#FEF3C7', fg: '#B45309' },
   Transport: { bg: '#E0F2FE', fg: '#0369A1' },
@@ -86,7 +86,7 @@ export const LIGHT_CATEGORY_COLORS: Record<ExpenseCategory, { bg: string; fg: st
   Other: { bg: '#CCFBF1', fg: '#0F766E' },
 };
 
-export const DARK_CATEGORY_COLORS: Record<ExpenseCategory, { bg: string; fg: string }> = {
+export const DARK_CATEGORY_COLORS: Record<PresetExpenseCategory, { bg: string; fg: string }> = {
   Groceries: { bg: '#064E3B', fg: '#6EE7B7' },
   Food: { bg: '#451A03', fg: '#FCD34D' },
   Transport: { bg: '#0C4A6E', fg: '#7DD3FC' },
@@ -103,7 +103,7 @@ export type ThemeContextValue = {
   mode: ThemeMode;
   isDark: boolean;
   colors: ThemeColors;
-  categoryColors: Record<ExpenseCategory, { bg: string; fg: string }>;
+  categoryColors: Record<string, { bg: string; fg: string }>;
 };
 
 const ThemeContext = createContext<ThemeContextValue>({

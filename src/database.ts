@@ -5,12 +5,13 @@ import type {
   Expense,
   FamilyMember,
   Preferences,
+  PresetExpenseCategory,
   SyncExpenseRecord,
   SyncMemberRecord,
   SyncSnapshot,
   ThemePreference,
 } from './models';
-import { createId } from './models';
+import { CATEGORIES, createId, SUBCATEGORIES } from './models';
 
 const DATABASE_NAME = 'family-expenses.db';
 let database: SQLite.SQLiteDatabase | null = null;
@@ -100,6 +101,10 @@ export async function initializeDatabase(): Promise<void> {
   if (!expenseColumns.some((column) => column.name === 'deleted_at')) {
     await database.execAsync('ALTER TABLE expenses ADD COLUMN deleted_at TEXT');
   }
+  await database.execAsync(`
+    CREATE INDEX IF NOT EXISTS idx_expenses_active_date ON expenses (deleted_at, date DESC, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_expenses_category_active ON expenses (category, deleted_at);
+  `);
 
   const memberCount = await database.getFirstAsync<{ count: number }>(
     'SELECT COUNT(*) AS count FROM members'
@@ -166,6 +171,40 @@ export async function loadMembers(): Promise<FamilyMember[]> {
   );
 }
 
+function parseJsonStringArray(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((item) => item.trim());
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonStringRecord(raw: string | undefined): Record<string, string[]> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, string[]> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof key !== 'string' || !key.trim() || !Array.isArray(value)) continue;
+      const items = value
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim());
+      if (items.length > 0) {
+        result[key.trim()] = items;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
 export async function loadPreferences(): Promise<Preferences> {
   const values = await readSettings();
   const members = await loadMembers();
@@ -179,6 +218,8 @@ export async function loadPreferences(): Promise<Preferences> {
     selfId,
     monthlyBudget: Number.isFinite(parsedBudget) && parsedBudget > 0 ? parsedBudget : undefined,
     theme,
+    customCategories: parseJsonStringArray(values.customCategories),
+    customSubcategories: parseJsonStringRecord(values.customSubcategories),
   };
 }
 
@@ -202,6 +243,12 @@ export async function savePreferences(
     await setSetting('selfId', preferences.selfId);
     await setSetting('monthlyBudget', budgetValue);
     await setSetting('theme', themeValue);
+    if (preferences.customCategories !== undefined) {
+      await setSetting('customCategories', JSON.stringify(preferences.customCategories));
+    }
+    if (preferences.customSubcategories !== undefined) {
+      await setSetting('customSubcategories', JSON.stringify(preferences.customSubcategories));
+    }
     const ownMember = await getDatabase().getFirstAsync<{ id: string }>(
       'SELECT id FROM members WHERE id = ?',
       preferences.selfId
@@ -584,4 +631,220 @@ export async function loadLastSyncInfo(): Promise<{
     syncFileUri: settings.syncFileUri || null,
     syncFileName: settings.syncFileName || null,
   };
+}
+
+
+// ─── Custom Categories & Subcategories ──────────────────────────────────────
+
+/** Persists a new custom category name in settings if not already present. */
+export async function addCustomCategory(name: string): Promise<string> {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    throw new Error('Category name cannot be empty.');
+  }
+  const presetMatch = CATEGORIES.find((c) => c.toLowerCase() === trimmed.toLowerCase());
+  if (presetMatch) return presetMatch;
+
+  const db = getDatabase();
+  let resolved = trimmed;
+  await db.withTransactionAsync(async () => {
+    const settings = await readSettings();
+    const current = parseJsonStringArray(settings.customCategories);
+    const existing = current.find((c) => c.toLowerCase() === trimmed.toLowerCase());
+    if (existing) {
+      resolved = existing;
+      return;
+    }
+    await setSetting('customCategories', JSON.stringify([...current, trimmed]));
+  });
+  return resolved;
+}
+
+/** Renames a custom category in settings, its subcategory map, and all matching expenses. */
+export async function renameCustomCategory(oldName: string, newName: string): Promise<void> {
+  const from = oldName.trim();
+  const to = newName.trim();
+  if (!from || !to) {
+    throw new Error('Category name cannot be empty.');
+  }
+  if ((CATEGORIES as readonly string[]).some((c) => c.toLowerCase() === from.toLowerCase())) {
+    throw new Error('Built-in categories cannot be renamed.');
+  }
+  if (from.toLowerCase() === to.toLowerCase() && from === to) return;
+
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    const settings = await readSettings();
+    const currentCats = parseJsonStringArray(settings.customCategories);
+    const isPresetTarget = (CATEGORIES as readonly string[]).some(
+      (c) => c.toLowerCase() === to.toLowerCase()
+    );
+    const filteredCats = currentCats.filter((c) => c.toLowerCase() !== from.toLowerCase());
+    if (
+      !isPresetTarget &&
+      !filteredCats.some((c) => c.toLowerCase() === to.toLowerCase())
+    ) {
+      filteredCats.push(to);
+    }
+    await setSetting('customCategories', JSON.stringify(filteredCats));
+
+    const currentSubs = parseJsonStringRecord(settings.customSubcategories);
+    if (currentSubs[from]) {
+      const merged = [...(currentSubs[to] ?? []), ...currentSubs[from]];
+      const deduped: string[] = [];
+      const seen = new Set<string>();
+      for (const s of merged) {
+        if (!seen.has(s.toLowerCase())) {
+          seen.add(s.toLowerCase());
+          deduped.push(s);
+        }
+      }
+      delete currentSubs[from];
+      if (deduped.length > 0) currentSubs[to] = deduped;
+      await setSetting('customSubcategories', JSON.stringify(currentSubs));
+    }
+
+    await db.runAsync(
+      'UPDATE expenses SET category = ?, updated_at = ? WHERE category = ? AND deleted_at IS NULL',
+      to,
+      now,
+      from
+    );
+  });
+}
+
+/** Deletes a custom category from settings and moves its expenses to 'Other'. */
+export async function deleteCustomCategory(name: string): Promise<void> {
+  const target = name.trim();
+  if ((CATEGORIES as readonly string[]).some((c) => c.toLowerCase() === target.toLowerCase())) {
+    throw new Error('Built-in categories cannot be deleted.');
+  }
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    const settings = await readSettings();
+    const currentCats = parseJsonStringArray(settings.customCategories).filter(
+      (c) => c.toLowerCase() !== target.toLowerCase()
+    );
+    await setSetting('customCategories', JSON.stringify(currentCats));
+
+    const currentSubs = parseJsonStringRecord(settings.customSubcategories);
+    if (target in currentSubs) {
+      delete currentSubs[target];
+      await setSetting('customSubcategories', JSON.stringify(currentSubs));
+    }
+
+    await db.runAsync(
+      "UPDATE expenses SET category = 'Other', updated_at = ? WHERE category = ? AND deleted_at IS NULL",
+      now,
+      target
+    );
+  });
+}
+
+/** Persists a new custom subcategory under a category in settings. */
+export async function addCustomSubcategory(category: string, name: string): Promise<string> {
+  const cat = category.trim();
+  const trimmed = name.trim();
+  if (!cat || !trimmed) {
+    throw new Error('Subcategory name cannot be empty.');
+  }
+  const presets = SUBCATEGORIES[cat as PresetExpenseCategory] ?? [];
+  const presetMatch = presets.find((s) => s.toLowerCase() === trimmed.toLowerCase());
+  if (presetMatch) return presetMatch;
+
+  const db = getDatabase();
+  let resolved = trimmed;
+  await db.withTransactionAsync(async () => {
+    const settings = await readSettings();
+    const currentSubs = parseJsonStringRecord(settings.customSubcategories);
+    const list = currentSubs[cat] ?? [];
+    const existing = list.find((s) => s.toLowerCase() === trimmed.toLowerCase());
+    if (existing) {
+      resolved = existing;
+      return;
+    }
+    currentSubs[cat] = [...list, trimmed];
+    await setSetting('customSubcategories', JSON.stringify(currentSubs));
+  });
+  return resolved;
+}
+
+/** Renames a custom subcategory in settings and updates all matching expenses. */
+export async function renameCustomSubcategory(
+  category: string,
+  oldName: string,
+  newName: string
+): Promise<void> {
+  const cat = category.trim();
+  const from = oldName.trim();
+  const to = newName.trim();
+  if (!cat || !from || !to) {
+    throw new Error('Subcategory name cannot be empty.');
+  }
+  const presets = SUBCATEGORIES[cat as PresetExpenseCategory] ?? [];
+  if (presets.some((s) => s.toLowerCase() === from.toLowerCase())) {
+    throw new Error('Built-in subcategories cannot be renamed.');
+  }
+
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    const settings = await readSettings();
+    const currentSubs = parseJsonStringRecord(settings.customSubcategories);
+    const list = (currentSubs[cat] ?? []).filter(
+      (s) => s.toLowerCase() !== from.toLowerCase()
+    );
+    if (
+      !presets.some((s) => s.toLowerCase() === to.toLowerCase()) &&
+      !list.some((s) => s.toLowerCase() === to.toLowerCase())
+    ) {
+      list.push(to);
+    }
+    if (list.length > 0) currentSubs[cat] = list;
+    else delete currentSubs[cat];
+    await setSetting('customSubcategories', JSON.stringify(currentSubs));
+
+    await db.runAsync(
+      'UPDATE expenses SET subcategory = ?, updated_at = ? WHERE category = ? AND subcategory = ? AND deleted_at IS NULL',
+      to,
+      now,
+      cat,
+      from
+    );
+  });
+}
+
+/** Deletes a custom subcategory from settings and reassigns its expenses to the category default. */
+export async function deleteCustomSubcategory(category: string, name: string): Promise<void> {
+  const cat = category.trim();
+  const target = name.trim();
+  const presets = SUBCATEGORIES[cat as PresetExpenseCategory] ?? [];
+  if (presets.some((s) => s.toLowerCase() === target.toLowerCase())) {
+    throw new Error('Built-in subcategories cannot be deleted.');
+  }
+  const fallbackSub = presets[0] ?? 'General';
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    const settings = await readSettings();
+    const currentSubs = parseJsonStringRecord(settings.customSubcategories);
+    if (currentSubs[cat]) {
+      const nextList = currentSubs[cat].filter(
+        (s) => s.toLowerCase() !== target.toLowerCase()
+      );
+      if (nextList.length > 0) currentSubs[cat] = nextList;
+      else delete currentSubs[cat];
+      await setSetting('customSubcategories', JSON.stringify(currentSubs));
+    }
+
+    await db.runAsync(
+      'UPDATE expenses SET subcategory = ?, updated_at = ? WHERE category = ? AND subcategory = ? AND deleted_at IS NULL',
+      fallbackSub,
+      now,
+      cat,
+      target
+    );
+  });
 }

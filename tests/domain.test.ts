@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCategoryList,
   buildProductSuggestions,
   buildSubcategoryList,
   buildUnitOptions,
   displayDate,
   filterProductSuggestions,
+  formatCompactMoney,
   formatMoney,
   getCurrencyLocale,
   getNextThemeChangeDelayMs,
@@ -22,6 +24,18 @@ test('formatMoney formats each currency with its appropriate locale grouping', (
   assert.equal(formatMoney(100000, 'USD'), '$100,000.00');
   assert.equal(formatMoney(100000, 'GBP'), '£100,000.00');
   assert.equal(formatMoney(100000, 'EUR'), '€100,000.00');
+  assert.equal(formatMoney(1500, 'JPY'), '¥1,500');
+  assert.equal(formatMoney(1250.5, 'AED'), 'AED 1,250.50');
+  assert.equal(formatMoney(500, 'SGD'), 'S$500.00');
+  assert.equal(formatMoney(12.345, 'KWD'), 'KD 12.345');
+  assert.equal(formatMoney(50000, 'VND'), '₫50.000');
+  assert.equal(formatMoney(100, 'CNY'), 'CN¥100.00');
+});
+
+test('formatCompactMoney formats INR with Lakhs and other currencies with k/M', () => {
+  assert.equal(formatCompactMoney(150000, 'INR'), '₹1.5L');
+  assert.equal(formatCompactMoney(150000, 'USD'), '$150.0k');
+  assert.equal(formatCompactMoney(1500000, 'USD'), '$1.5M');
 });
 
 test('getCurrencyLocale maps currencies consistently', () => {
@@ -29,6 +43,8 @@ test('getCurrencyLocale maps currencies consistently', () => {
   assert.equal(getCurrencyLocale('USD'), 'en-US');
   assert.equal(getCurrencyLocale('EUR'), 'en-IE');
   assert.equal(getCurrencyLocale('GBP'), 'en-GB');
+  assert.equal(getCurrencyLocale('JPY'), 'ja-JP');
+  assert.equal(getCurrencyLocale('AED'), 'en-AE');
 });
 
 test('displayDate validates calendar dates and leaves invalid strings untouched', () => {
@@ -146,4 +162,37 @@ test('SUBCATEGORIES provide granular meat/item options and buildSubcategoryList 
 
   const legacy = buildSubcategoryList('Groceries', 'Meat & seafood');
   assert.ok(legacy.includes('Meat & seafood'));
+});
+
+
+test('buildCategoryList and buildSubcategoryList include custom categories and subcategories', () => {
+  const sample: Pick<Expense, 'category' | 'subcategory'>[] = [
+    { category: 'Pets', subcategory: 'Vet visit' },
+    { category: 'Groceries', subcategory: 'Organic produce' },
+  ];
+
+  const categories = buildCategoryList(sample, 'Hobbies');
+  assert.ok(categories.includes('Groceries'));
+  assert.ok(categories.includes('Pets'));
+  assert.ok(categories.includes('Hobbies'));
+  assert.equal(categories.filter((c) => c === 'Groceries').length, 1);
+
+  const petSubs = buildSubcategoryList('Pets', undefined, sample);
+  assert.deepEqual(petSubs, ['Vet visit']);
+
+  const emptyCustomSubs = buildSubcategoryList('Travel');
+  assert.deepEqual(emptyCustomSubs, ['General']);
+
+  const grocerySubs = buildSubcategoryList('Groceries', 'Dry fruits', sample);
+  assert.ok(grocerySubs.includes('Organic produce'));
+  assert.ok(grocerySubs.includes('Dry fruits'));
+
+  const savedCats = buildCategoryList([], undefined, ['Investments', 'Pets']);
+  assert.ok(savedCats.includes('Investments'));
+  assert.ok(savedCats.includes('Pets'));
+
+  const savedSubs = buildSubcategoryList('Investments', undefined, [], {
+    Investments: ['Mutual Funds', 'Gold'],
+  });
+  assert.deepEqual(savedSubs, ['Mutual Funds', 'Gold']);
 });

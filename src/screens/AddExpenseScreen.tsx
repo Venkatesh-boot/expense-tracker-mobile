@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,13 +17,14 @@ import type {
   ExpenseCategory,
   FamilyMember,
   Preferences,
+  PresetExpenseCategory,
   ProductSuggestion,
 } from '../models';
 import {
+  buildCategoryList,
   buildProductSuggestions,
   buildSubcategoryList,
   buildUnitOptions,
-  CATEGORIES,
   createId,
   filterProductSuggestions,
   sanitizeDecimalInput,
@@ -57,6 +59,8 @@ type AddExpenseProps = {
   onSave: (expenses: Omit<Expense, 'id'>[]) => Promise<void>;
   onUpdate: (expense: Expense) => Promise<void>;
   onScanReceipt: (source: 'camera' | 'library' | 'pdf') => Promise<ReceiptScanResult | null>;
+  onAddCustomCategory?: (name: string) => Promise<string>;
+  onAddCustomSubcategory?: (category: string, name: string) => Promise<string>;
 };
 
 export function AddExpenseScreen({
@@ -68,6 +72,8 @@ export function AddExpenseScreen({
   onSave,
   onUpdate,
   onScanReceipt,
+  onAddCustomCategory,
+  onAddCustomSubcategory,
 }: AddExpenseProps) {
   const { colors, categoryColors } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -173,16 +179,170 @@ export function AddExpenseScreen({
     }
   }, [editingExpense, members, preferences.selfId]);
 
-    const subcategoryOptions = buildSubcategoryList(category, subcategory).map((value) => ({
-      label: value,
-      value,
-      icon: getSubcategoryIcon(value, category),
-      iconColor: categoryColors[category]?.fg,
-      iconBg: categoryColors[category]?.bg,
-    }));
+    const ADD_CUSTOM = '__add_custom__';
+    const [customModal, setCustomModal] = useState<
+      | { kind: 'category'; receiptItemId?: string }
+      | { kind: 'subcategory'; category: ExpenseCategory; receiptItemId?: string }
+      | null
+    >(null);
+    const [customInput, setCustomInput] = useState('');
+    const [sessionCustomCategories, setSessionCustomCategories] = useState<string[]>([]);
+    const [sessionCustomSubcategories, setSessionCustomSubcategories] = useState<
+      Record<string, string[]>
+    >({});
+
+    const allCategories = useMemo(() => {
+      const base = buildCategoryList(expenses, category, preferences.customCategories);
+      for (const item of sessionCustomCategories) {
+        if (!base.some((existing) => existing.toLowerCase() === item.toLowerCase())) {
+          base.push(item);
+        }
+      }
+      return base;
+    }, [category, expenses, preferences.customCategories, sessionCustomCategories]);
+
+    const categoryDropdownOptions = useMemo(
+      () => [
+        ...allCategories.map((value) => ({
+          label: value,
+          value,
+          icon: getCategoryIcon(value),
+          iconColor: categoryColors[value]?.fg ?? colors.primary,
+          iconBg: categoryColors[value]?.bg ?? colors.primaryLight,
+        })),
+        {
+          label: '+ Add custom category',
+          value: ADD_CUSTOM,
+          icon: 'add' as const,
+          iconColor: colors.primary,
+          iconBg: colors.primaryLight,
+        },
+      ],
+      [allCategories, categoryColors, colors.primary, colors.primaryLight]
+    );
+
+    const getSubcategoryOptions = (targetCategory: ExpenseCategory, currentSub?: string) => {
+      const base = buildSubcategoryList(
+        targetCategory,
+        currentSub,
+        expenses,
+        preferences.customSubcategories
+      );
+      const extras = sessionCustomSubcategories[targetCategory] ?? [];
+      for (const extra of extras) {
+        if (!base.some((existing) => existing.toLowerCase() === extra.toLowerCase())) {
+          base.push(extra);
+        }
+      }
+      return [
+        ...base.map((value) => ({
+          label: value,
+          value,
+          icon: getSubcategoryIcon(value, targetCategory),
+          iconColor: categoryColors[targetCategory]?.fg ?? colors.primary,
+          iconBg: categoryColors[targetCategory]?.bg ?? colors.primaryLight,
+        })),
+        {
+          label: '+ Add custom subcategory',
+          value: ADD_CUSTOM,
+          icon: 'add' as const,
+          iconColor: colors.primary,
+          iconBg: colors.primaryLight,
+        },
+      ];
+    };
+
+    const subcategoryOptions = getSubcategoryOptions(category, subcategory);
+
+    const getDefaultSubcategory = (targetCategory: ExpenseCategory): string => {
+      const preset = SUBCATEGORIES[targetCategory as PresetExpenseCategory]?.[0];
+      if (preset) return preset;
+      const list = buildSubcategoryList(
+        targetCategory,
+        undefined,
+        expenses,
+        preferences.customSubcategories
+      );
+      return list[0] ?? 'General';
+    };
+
     const selectCategory = (value: ExpenseCategory) => {
+      if (value === ADD_CUSTOM) {
+        setCustomInput('');
+        setCustomModal({ kind: 'category' });
+        return;
+      }
       setCategory(value);
-      setSubcategory(SUBCATEGORIES[value][0]);
+      setSubcategory(getDefaultSubcategory(value));
+    };
+
+    const selectSubcategory = (value: string) => {
+      if (value === ADD_CUSTOM) {
+        setCustomInput('');
+        setCustomModal({ kind: 'subcategory', category });
+        return;
+      }
+      setSubcategory(value);
+    };
+
+    const confirmCustomValue = () => {
+      const trimmed = customInput.trim();
+      if (!trimmed) {
+        Alert.alert('Enter a name', 'Please type a name before adding.');
+        return;
+      }
+      if (!customModal) return;
+
+      if (customModal.kind === 'category') {
+        const matched = allCategories.find(
+          (item) => item.toLowerCase() === trimmed.toLowerCase()
+        );
+        const resolved = matched ?? trimmed;
+        if (!matched) {
+          setSessionCustomCategories((prev) => [...prev, resolved]);
+          void onAddCustomCategory?.(resolved);
+        }
+        const defaultSub = getDefaultSubcategory(resolved);
+        if (customModal.receiptItemId) {
+          updateReceiptItem(customModal.receiptItemId, (row) => ({
+            ...row,
+            category: resolved,
+            subcategory: defaultSub,
+          }));
+        } else {
+          setCategory(resolved);
+          setSubcategory(defaultSub);
+        }
+      } else {
+        const targetCat = customModal.category;
+        const existingList = buildSubcategoryList(
+          targetCat,
+          undefined,
+          expenses,
+          preferences.customSubcategories
+        );
+        const matched = existingList.find(
+          (item) => item.toLowerCase() === trimmed.toLowerCase()
+        );
+        const resolved = matched ?? trimmed;
+        if (!matched) {
+          setSessionCustomSubcategories((prev) => ({
+            ...prev,
+            [targetCat]: [...(prev[targetCat] ?? []), resolved],
+          }));
+          void onAddCustomSubcategory?.(targetCat, resolved);
+        }
+        if (customModal.receiptItemId) {
+          updateReceiptItem(customModal.receiptItemId, (row) => ({
+            ...row,
+            subcategory: resolved,
+          }));
+        } else {
+          setSubcategory(resolved);
+        }
+      }
+      setCustomModal(null);
+      setCustomInput('');
     };
 
     const applyScan = async (source: 'camera' | 'library' | 'pdf') => {
@@ -202,7 +362,7 @@ export function AddExpenseScreen({
                 unit: item.unit,
                 category: item.category,
                 subcategory:
-                  item.category === 'Groceries' ? 'Pantry' : SUBCATEGORIES[item.category][0],
+                  item.category === 'Groceries' ? 'Pantry' : getDefaultSubcategory(item.category),
               }))
             );
           } else {
@@ -531,20 +691,19 @@ export function AddExpenseScreen({
                             compact
                             modalTitle="Category"
                             value={item.category}
-                            options={CATEGORIES.map((value) => ({
-                              label: value,
-                              value,
-                              icon: getCategoryIcon(value),
-                              iconColor: categoryColors[value]?.fg,
-                              iconBg: categoryColors[value]?.bg,
-                            }))}
-                            onChange={(nextCategory) =>
+                            options={categoryDropdownOptions}
+                            onChange={(nextCategory) => {
+                              if (nextCategory === ADD_CUSTOM) {
+                                setCustomInput('');
+                                setCustomModal({ kind: 'category', receiptItemId: item.id });
+                                return;
+                              }
                               updateReceiptItem(item.id, (row) => ({
                                 ...row,
                                 category: nextCategory,
-                                subcategory: SUBCATEGORIES[nextCategory][0],
-                              }))
-                            }
+                                subcategory: getDefaultSubcategory(nextCategory),
+                              }));
+                            }}
                           />
                         </View>
                         <View style={styles.flex}>
@@ -553,19 +712,22 @@ export function AddExpenseScreen({
                             compact
                             modalTitle="Subcategory"
                             value={item.subcategory}
-                            options={buildSubcategoryList(item.category, item.subcategory).map((value) => ({
-                              label: value,
-                              value,
-                              icon: getSubcategoryIcon(value, item.category),
-                              iconColor: categoryColors[item.category]?.fg,
-                              iconBg: categoryColors[item.category]?.bg,
-                            }))}
-                            onChange={(nextSubcategory) =>
+                            options={getSubcategoryOptions(item.category, item.subcategory)}
+                            onChange={(nextSubcategory) => {
+                              if (nextSubcategory === ADD_CUSTOM) {
+                                setCustomInput('');
+                                setCustomModal({
+                                  kind: 'subcategory',
+                                  category: item.category,
+                                  receiptItemId: item.id,
+                                });
+                                return;
+                              }
                               updateReceiptItem(item.id, (row) => ({
                                 ...row,
                                 subcategory: nextSubcategory,
-                              }))
-                            }
+                              }));
+                            }}
                           />
                         </View>
                       </View>
@@ -642,20 +804,14 @@ export function AddExpenseScreen({
             <Dropdown
               label="Category"
               value={category}
-              options={CATEGORIES.map((value) => ({
-                label: value,
-                value,
-                icon: getCategoryIcon(value),
-                iconColor: categoryColors[value]?.fg,
-                iconBg: categoryColors[value]?.bg,
-              }))}
+              options={categoryDropdownOptions}
               onChange={selectCategory}
             />
             <Dropdown
               label="Subcategory"
               value={subcategory}
               options={subcategoryOptions}
-              onChange={setSubcategory}
+              onChange={selectSubcategory}
             />
           </>
         )}
@@ -713,6 +869,54 @@ export function AddExpenseScreen({
           </Text>
         </Pressable>
       </View>
+      <Modal
+        transparent
+        visible={customModal !== null}
+        animationType="fade"
+        onRequestClose={() => setCustomModal(null)}
+      >
+        <View style={styles.customModalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCustomModal(null)} />
+          <View style={styles.customModalCard}>
+            <Text style={styles.customModalTitle}>
+              {customModal?.kind === 'category'
+                ? 'New custom category'
+                : `New subcategory in ${customModal?.category ?? ''}`}
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={customInput}
+              onChangeText={setCustomInput}
+              placeholder={
+                customModal?.kind === 'category'
+                  ? 'e.g. Pets, Travel, Hobbies'
+                  : 'e.g. Pet food, Vet visit'
+              }
+              placeholderTextColor={colors.placeholder}
+              autoFocus
+              maxLength={40}
+              onSubmitEditing={confirmCustomValue}
+              returnKeyType="done"
+            />
+            <View style={styles.customModalActions}>
+              <Pressable
+                style={styles.cancelAction}
+                onPress={() => setCustomModal(null)}
+                accessibilityRole="button"
+              >
+                <Text style={styles.cancelActionText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={styles.primaryButton}
+                onPress={confirmCustomValue}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryButtonText}>Add</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView >
   );
 }
@@ -726,7 +930,7 @@ function ProductSuggestionsList({
 }: {
   suggestions: ProductSuggestion[];
   onSelect: (suggestion: ProductSuggestion) => void;
-  categoryColors: Record<ExpenseCategory, { bg: string; fg: string }>;
+  categoryColors: Record<string, { bg: string; fg: string }>;
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
 }) {
@@ -939,5 +1143,29 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 7,
       paddingVertical: 3,
       borderRadius: 8,
+    },
+    customModalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.backdrop,
+      justifyContent: 'center',
+      padding: 24,
+    },
+    customModalCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    customModalTitle: {
+      color: colors.ink,
+      fontSize: 16,
+      fontWeight: '800',
+      marginBottom: 4,
+    },
+    customModalActions: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 14,
     },
   });

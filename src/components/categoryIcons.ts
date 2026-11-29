@@ -1,7 +1,7 @@
-import type { ExpenseCategory } from '../domain';
+import type { PresetExpenseCategory } from '../domain';
 import type { AppIconName } from './AppIcon';
 
-const CATEGORY_ICON_MAP: Record<ExpenseCategory, AppIconName> = {
+const CATEGORY_ICON_MAP: Record<PresetExpenseCategory, AppIconName> = {
   Groceries: 'groceries',
   Food: 'food',
   Transport: 'transport',
@@ -120,7 +120,7 @@ const SUBCATEGORY_ICON_MAP: Record<string, AppIconName> = {
 
 /** Returns the geometric icon name for an expense category. */
 export function getCategoryIcon(category: string): AppIconName {
-  return CATEGORY_ICON_MAP[category as ExpenseCategory] ?? 'other';
+  return CATEGORY_ICON_MAP[category as PresetExpenseCategory] ?? 'other';
 }
 
 /** Returns the geometric icon name for an expense subcategory, falling back to its category icon. */

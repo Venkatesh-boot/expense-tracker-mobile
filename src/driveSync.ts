@@ -10,7 +10,7 @@ import {
   saveLinkedSyncFile,
 } from './database';
 import type { SyncMergeStats, SyncSnapshot } from './models';
-import { mergeSyncSnapshots, parseSyncSnapshot } from './syncUtils';
+import { mergeSyncSnapshots, parseSyncSnapshot, pruneSyncTombstones } from './syncUtils';
 import { parseBackup } from './transferUtils';
 
 type PickerResult =
@@ -122,8 +122,8 @@ export async function createLinkedDriveFile(): Promise<
     return { cancelled: true };
   }
 
-  const snapshot = await exportSyncSnapshot();
-  await mod.writeSyncFile(picked.uri, JSON.stringify(snapshot, null, 2));
+  const snapshot = pruneSyncTombstones(await exportSyncSnapshot());
+  await mod.writeSyncFile(picked.uri, JSON.stringify(snapshot));
   await saveLinkedSyncFile(picked.uri, picked.name);
   await recordLastSyncAt(picked.name);
   return picked;
@@ -155,10 +155,11 @@ async function performBidirectionalFileSync(
         },
       };
 
+  const compactedSnapshot = pruneSyncTombstones(merged.snapshot);
   let uploaded = true;
   let warning: string | undefined;
   try {
-    await mod.writeSyncFile(uri, JSON.stringify(merged.snapshot, null, 2));
+    await mod.writeSyncFile(uri, JSON.stringify(compactedSnapshot));
   } catch (error) {
     uploaded = false;
     warning =
@@ -167,7 +168,7 @@ async function performBidirectionalFileSync(
         : 'Pulled changes onto this phone, but Google Drive did not allow saving updates back to the file.';
   }
 
-  await applyMergedSyncSnapshot(merged.snapshot, fileName);
+  await applyMergedSyncSnapshot(compactedSnapshot, fileName);
 
   return {
     fileName,
