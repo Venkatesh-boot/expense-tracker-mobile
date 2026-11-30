@@ -11,8 +11,21 @@ export type PricePoint = {
   normalizedQuantity: number;
   normalizedUnit: string;
   paidBy: string;
+  shop?: string;
   deltaFromPrev: number;
   deltaPercentFromPrev: number | null;
+};
+
+export type ShopPriceSummary = {
+  shop: string;
+  entryCount: number;
+  avgPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  latestPrice: number;
+  latestDate: string;
+  totalSpent: number;
+  isBestAvg: boolean;
 };
 
 export type ProductPriceHistory = {
@@ -23,6 +36,7 @@ export type ProductPriceHistory = {
   unit: string;
   entryCount: number;
   points: PricePoint[];
+  shopBreakdown: ShopPriceSummary[];
   firstPrice: number;
   latestPrice: number;
   minPrice: number;
@@ -102,6 +116,7 @@ export function buildProductPriceHistories(expenses: Expense[]): ProductPriceHis
         normalizedQuantity: measure.qty,
         normalizedUnit: measure.unit,
         paidBy: item.paidBy,
+        shop: item.shop?.trim() || undefined,
         deltaFromPrev,
         deltaPercentFromPrev,
       });
@@ -119,6 +134,7 @@ export function buildProductPriceHistories(expenses: Expense[]): ProductPriceHis
     const changePercent =
       firstPrice > 0 ? Math.round(((latestPrice - firstPrice) / firstPrice) * 1000) / 10 : 0;
     const latestPoint = points[points.length - 1];
+    const shopBreakdown = buildShopBreakdown(points);
 
     histories.push({
       key,
@@ -128,6 +144,7 @@ export function buildProductPriceHistories(expenses: Expense[]): ProductPriceHis
       unit: primaryUnit,
       entryCount: sorted.length,
       points,
+      shopBreakdown,
       firstPrice,
       latestPrice,
       minPrice,
@@ -151,4 +168,57 @@ export function buildProductPriceHistories(expenses: Expense[]): ProductPriceHis
     }
     return b.latestDate.localeCompare(a.latestDate);
   });
+}
+
+function buildShopBreakdown(points: PricePoint[]): ShopPriceSummary[] {
+  const byShop = new Map<
+    string,
+    { shop: string; prices: number[]; totalSpent: number; latestPrice: number; latestDate: string }
+  >();
+
+  for (const point of points) {
+    const trimmed = point.shop?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    const existing = byShop.get(key);
+    if (!existing) {
+      byShop.set(key, {
+        shop: trimmed,
+        prices: [point.unitPrice],
+        totalSpent: point.totalAmount,
+        latestPrice: point.unitPrice,
+        latestDate: point.date,
+      });
+    } else {
+      existing.shop = trimmed;
+      existing.prices.push(point.unitPrice);
+      existing.totalSpent += point.totalAmount;
+      existing.latestPrice = point.unitPrice;
+      existing.latestDate = point.date;
+    }
+  }
+
+  if (byShop.size === 0) return [];
+
+  const summaries: ShopPriceSummary[] = [...byShop.values()]
+    .map((entry) => {
+      const avgPrice = entry.prices.reduce((sum, p) => sum + p, 0) / entry.prices.length;
+      return {
+        shop: entry.shop,
+        entryCount: entry.prices.length,
+        avgPrice,
+        minPrice: Math.min(...entry.prices),
+        maxPrice: Math.max(...entry.prices),
+        latestPrice: entry.latestPrice,
+        latestDate: entry.latestDate,
+        totalSpent: entry.totalSpent,
+        isBestAvg: false,
+      };
+    })
+    .sort((a, b) => a.avgPrice - b.avgPrice || b.entryCount - a.entryCount);
+
+  if (summaries.length >= 2) {
+    summaries[0].isBestAvg = true;
+  }
+  return summaries;
 }

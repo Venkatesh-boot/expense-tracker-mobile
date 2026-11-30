@@ -73,6 +73,7 @@ function parseSyncExpense(raw: unknown): SyncExpenseRecord | null {
     asNonEmptyString(item.subcategory) ??
     SUBCATEGORIES[category as PresetExpenseCategory]?.[0] ??
     'General';
+  const shop = typeof item.shop === 'string' ? item.shop.trim() : '';
   const notes = typeof item.notes === 'string' ? item.notes.trim() : '';
   const createdAt = normalizeIsoTimestamp(item.createdAt, new Date().toISOString());
   const updatedAt = normalizeIsoTimestamp(item.updatedAt, createdAt);
@@ -91,6 +92,7 @@ function parseSyncExpense(raw: unknown): SyncExpenseRecord | null {
     subcategory,
     date,
     paidBy,
+    shop,
     notes,
     createdAt,
     updatedAt,

@@ -19,14 +19,17 @@ import type {
   Preferences,
   PresetExpenseCategory,
   ProductSuggestion,
+  ShopSuggestion,
 } from '../models';
 import {
   buildCategoryList,
   buildProductSuggestions,
+  buildShopSuggestions,
   buildSubcategoryList,
   buildUnitOptions,
   createId,
   filterProductSuggestions,
+  filterShopSuggestions,
   sanitizeDecimalInput,
   sanitizeQuantityInput,
   SUBCATEGORIES,
@@ -90,17 +93,24 @@ export function AddExpenseScreen({
   const [paidBy, setPaidBy] = useState(
     editingExpense?.paidBy ?? (preferences.selfId || members[0]?.id || '')
   );
+  const [shop, setShop] = useState(editingExpense?.shop ?? '');
   const [notes, setNotes] = useState(editingExpense?.notes ?? '');
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<{ message: string; isError: boolean } | null>(null);
   const [receiptItems, setReceiptItems] = useState<ReceiptDraftItem[] | null>(null);
   const [manualSuggestionsOpen, setManualSuggestionsOpen] = useState(false);
+  const [shopSuggestionsOpen, setShopSuggestionsOpen] = useState(false);
   const [activeReceiptItemId, setActiveReceiptItemId] = useState<string | null>(null);
   const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const productSuggestions = useMemo(
     () => buildProductSuggestions(expenses),
+    [expenses]
+  );
+
+  const shopSuggestions = useMemo(
+    () => buildShopSuggestions(expenses),
     [expenses]
   );
 
@@ -110,6 +120,14 @@ export function AddExpenseScreen({
         ? filterProductSuggestions(productSuggestions, title)
         : [],
     [manualSuggestionsOpen, productSuggestions, title]
+  );
+
+  const shopMatches = useMemo(
+    () =>
+      shopSuggestionsOpen
+        ? filterShopSuggestions(shopSuggestions, shop)
+        : [],
+    [shop, shopSuggestions, shopSuggestionsOpen]
   );
 
   useEffect(() => {
@@ -139,6 +157,12 @@ export function AddExpenseScreen({
     setManualSuggestionsOpen(false);
   };
 
+  const applyShopSuggestion = (suggestion: ShopSuggestion) => {
+    cancelPendingBlur();
+    setShop(suggestion.shop);
+    setShopSuggestionsOpen(false);
+  };
+
   const applyReceiptProductSuggestion = (itemId: string, suggestion: ProductSuggestion) => {
     cancelPendingBlur();
     updateReceiptItem(itemId, (row) => ({
@@ -161,6 +185,7 @@ export function AddExpenseScreen({
       setSubcategory(editingExpense.subcategory);
       setDate(editingExpense.date);
       setPaidBy(editingExpense.paidBy);
+      setShop(editingExpense.shop ?? '');
       setNotes(editingExpense.notes);
       setReceiptItems(null);
       setScanFeedback(null);
@@ -173,6 +198,7 @@ export function AddExpenseScreen({
       setSubcategory(SUBCATEGORIES.Other[0]);
       setDate(todayString());
       setPaidBy(preferences.selfId || members[0]?.id || '');
+      setShop('');
       setNotes('');
       setReceiptItems(null);
       setScanFeedback(null);
@@ -482,6 +508,7 @@ export function AddExpenseScreen({
             ...updated,
             date,
             paidBy,
+            shop: shop.trim() || undefined,
             notes: notes.trim(),
           });
         } else {
@@ -490,6 +517,7 @@ export function AddExpenseScreen({
               ...expense,
               date,
               paidBy,
+              shop: shop.trim() || undefined,
               notes: notes.trim(),
               createdAt: new Date().toISOString(),
             }))
@@ -830,6 +858,29 @@ export function AddExpenseScreen({
           ))}
         </View>
 
+        <Text style={styles.inputLabel}>Shop / store (optional)</Text>
+        <TextInput
+          style={styles.input}
+          value={shop}
+          onChangeText={(value) => {
+            setShop(value);
+            setShopSuggestionsOpen(true);
+          }}
+          onFocus={() => {
+            cancelPendingBlur();
+            setShopSuggestionsOpen(true);
+          }}
+          onBlur={() => scheduleCloseSuggestions(() => setShopSuggestionsOpen(false))}
+          placeholder="e.g. Reliance Fresh, Amazon, Pharmacy"
+          placeholderTextColor={colors.placeholder}
+          maxLength={80}
+        />
+        <ShopSuggestionsList
+          suggestions={shopMatches}
+          onSelect={applyShopSuggestion}
+          styles={styles}
+        />
+
         <Text style={styles.inputLabel}>Notes (optional)</Text>
         <TextInput
           style={[styles.input, styles.notesInput]}
@@ -971,6 +1022,43 @@ function ProductSuggestionsList({
             </Text>
           </View>
           <Text style={styles.suggestionCount}>{suggestion.count}×</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function ShopSuggestionsList({
+  suggestions,
+  onSelect,
+  styles,
+}: {
+  suggestions: ShopSuggestion[];
+  onSelect: (suggestion: ShopSuggestion) => void;
+  styles: ReturnType<typeof createStyles>;
+}) {
+  if (suggestions.length === 0) return null;
+  return (
+    <View style={styles.suggestionsList}>
+      {suggestions.map((suggestion, index) => (
+        <Pressable
+          key={suggestion.shop}
+          style={[
+            styles.suggestionRow,
+            index === suggestions.length - 1 && styles.suggestionRowLast,
+          ]}
+          onPress={() => onSelect(suggestion)}
+          accessibilityRole="button"
+          accessibilityLabel={`Use previous shop ${suggestion.shop}`}
+        >
+          <View style={styles.flex}>
+            <Text style={styles.suggestionTitle} numberOfLines={1}>
+              {suggestion.shop}
+            </Text>
+          </View>
+          {suggestion.count > 1 ? (
+            <Text style={styles.suggestionCount}>{suggestion.count}x</Text>
+          ) : null}
         </Pressable>
       ))}
     </View>

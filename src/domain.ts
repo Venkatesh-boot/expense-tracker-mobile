@@ -299,6 +299,74 @@ export function filterProductSuggestions(
   return [...prefixMatches, ...substringMatches].slice(0, limit);
 }
 
+export type ShopSuggestion = {
+  shop: string;
+  count: number;
+  lastDate: string;
+  lastCreatedAt: string;
+};
+
+/** Builds deduplicated shop autocomplete suggestions ordered by frequency and recency. */
+export function buildShopSuggestions(expenses: Expense[]): ShopSuggestion[] {
+  const byShop = new Map<string, ShopSuggestion>();
+
+  for (const expense of expenses) {
+    const trimmed = expense.shop?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    const existing = byShop.get(key);
+    if (!existing) {
+      byShop.set(key, {
+        shop: trimmed,
+        count: 1,
+        lastDate: expense.date,
+        lastCreatedAt: expense.createdAt,
+      });
+      continue;
+    }
+
+    existing.count += 1;
+    const isNewer =
+      expense.date > existing.lastDate ||
+      (expense.date === existing.lastDate && expense.createdAt > existing.lastCreatedAt);
+    if (isNewer) {
+      existing.shop = trimmed;
+      existing.lastDate = expense.date;
+      existing.lastCreatedAt = expense.createdAt;
+    }
+  }
+
+  return [...byShop.values()].sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    if (b.lastDate !== a.lastDate) return b.lastDate.localeCompare(a.lastDate);
+    return b.lastCreatedAt.localeCompare(a.lastCreatedAt);
+  });
+}
+
+/** Filters shop suggestions, ranking prefix matches before substring matches. */
+export function filterShopSuggestions(
+  suggestions: ShopSuggestion[],
+  query: string,
+  limit = 6
+): ShopSuggestion[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return suggestions.slice(0, limit);
+
+  const prefixMatches: ShopSuggestion[] = [];
+  const substringMatches: ShopSuggestion[] = [];
+
+  for (const item of suggestions) {
+    const lower = item.shop.toLowerCase();
+    if (lower.startsWith(normalized)) {
+      prefixMatches.push(item);
+    } else if (lower.includes(normalized)) {
+      substringMatches.push(item);
+    }
+  }
+
+  return [...prefixMatches, ...substringMatches].slice(0, limit);
+}
+
 export type CurrencyCode =
   | 'INR'
   | 'USD'
@@ -377,6 +445,7 @@ export type Expense = {
   subcategory: string;
   date: string;
   paidBy: string;
+  shop?: string;
   notes: string;
   createdAt: string;
 };

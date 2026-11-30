@@ -53,7 +53,8 @@ export function ExpenseRow({
               size={11}
             />
             <Text style={styles.expenseMeta} numberOfLines={1}>
-              {expense.quantity} {expense.unit} · {expense.category} · {expense.subcategory} · {memberName}
+              {expense.quantity} {expense.unit} · {expense.category} · {expense.subcategory}
+              {expense.shop?.trim() ? ` · ${expense.shop.trim()}` : ''} · {memberName}
               {hideDate ? '' : ` · ${displayDate(expense.date)}`}
             </Text>
           </View>

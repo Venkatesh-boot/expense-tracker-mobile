@@ -92,6 +92,9 @@ export function ExpenseDetailModal({
                 styles={styles}
               />
               <DetailItem label="Paid by" value={memberName} styles={styles} />
+              {expense.shop?.trim() ? (
+                <DetailItem label="Shop / store" value={expense.shop.trim()} styles={styles} />
+              ) : null}
             </View>
 
             <View style={styles.notesBox}>

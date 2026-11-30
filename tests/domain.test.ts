@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   buildCategoryList,
   buildProductSuggestions,
+  buildShopSuggestions,
   buildSubcategoryList,
   buildUnitOptions,
   displayDate,
   filterProductSuggestions,
+  filterShopSuggestions,
   formatCompactMoney,
   formatMoney,
   getCurrencyLocale,
@@ -195,4 +197,69 @@ test('buildCategoryList and buildSubcategoryList include custom categories and s
     Investments: ['Mutual Funds', 'Gold'],
   });
   assert.deepEqual(savedSubs, ['Mutual Funds', 'Gold']);
+});
+
+
+test('buildShopSuggestions and filterShopSuggestions deduplicate and rank shops by frequency and query', () => {
+  const sample: Expense[] = [
+    {
+      id: '1',
+      title: 'Milk',
+      amount: 60,
+      quantity: 1,
+      unit: 'L',
+      category: 'Groceries',
+      subcategory: 'Milk & dairy',
+      date: '2026-11-10',
+      paidBy: 'm1',
+      shop: 'reliance fresh',
+      notes: '',
+      createdAt: '2026-11-10T08:00:00Z',
+    },
+    {
+      id: '2',
+      title: 'Vegetables',
+      amount: 120,
+      quantity: 1,
+      unit: 'kg',
+      category: 'Groceries',
+      subcategory: 'Vegetables',
+      date: '2026-11-15',
+      paidBy: 'm1',
+      shop: 'Amazon Fresh',
+      notes: '',
+      createdAt: '2026-11-15T08:00:00Z',
+    },
+    {
+      id: '3',
+      title: 'Bread',
+      amount: 45,
+      quantity: 1,
+      unit: 'pc',
+      category: 'Groceries',
+      subcategory: 'Bakery & bread',
+      date: '2026-11-20',
+      paidBy: 'm1',
+      shop: 'Reliance Fresh',
+      notes: '',
+      createdAt: '2026-11-20T08:00:00Z',
+    },
+  ];
+
+  const suggestions = buildShopSuggestions(sample);
+  assert.equal(suggestions.length, 2);
+  assert.equal(suggestions[0].shop, 'Reliance Fresh');
+  assert.equal(suggestions[0].count, 2);
+
+  const filtered = filterShopSuggestions(suggestions, 'fresh');
+  assert.deepEqual(
+    filtered.map((item) => item.shop),
+    ['Reliance Fresh', 'Amazon Fresh']
+  );
+
+  const prefixFiltered = filterShopSuggestions(suggestions, 'ama');
+  assert.deepEqual(
+    prefixFiltered.map((item) => item.shop),
+    ['Amazon Fresh']
+  );
 });

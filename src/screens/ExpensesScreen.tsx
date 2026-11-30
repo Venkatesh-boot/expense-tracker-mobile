@@ -50,7 +50,7 @@ export function ExpensesScreen({
       }
       if (!search) return true;
       const payer = memberNames.get(expense.paidBy) || '';
-      return `${expense.title} ${expense.category} ${expense.subcategory} ${expense.notes} ${payer}`
+      return `${expense.title} ${expense.category} ${expense.subcategory} ${expense.shop || ''} ${expense.notes} ${payer}`
         .toLowerCase()
         .includes(search);
     });

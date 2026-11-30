@@ -81,6 +81,7 @@ export function formatExpensesCsv(
     'Category',
     'Subcategory',
     'Paid By',
+    'Shop',
     'Notes',
     'Created At',
   ];
@@ -93,6 +94,7 @@ export function formatExpensesCsv(
     expense.category,
     expense.subcategory,
     memberNames.get(expense.paidBy) || 'Family',
+    expense.shop || '',
     expense.notes,
     expense.createdAt,
   ]);
@@ -157,6 +159,7 @@ function parseExpense(value: unknown): Expense {
         : (SUBCATEGORIES[value.category as PresetExpenseCategory]?.[0] ?? 'General'),
     date: value.date,
     paidBy: value.paidBy,
+    shop: typeof value.shop === 'string' ? value.shop.trim() : '',
     notes: value.notes,
     createdAt: value.createdAt,
   };

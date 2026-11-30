@@ -101,6 +101,9 @@ export async function initializeDatabase(): Promise<void> {
   if (!expenseColumns.some((column) => column.name === 'deleted_at')) {
     await database.execAsync('ALTER TABLE expenses ADD COLUMN deleted_at TEXT');
   }
+  if (!expenseColumns.some((column) => column.name === 'shop')) {
+    await database.execAsync("ALTER TABLE expenses ADD COLUMN shop TEXT NOT NULL DEFAULT ''");
+  }
   await database.execAsync(`
     CREATE INDEX IF NOT EXISTS idx_expenses_active_date ON expenses (deleted_at, date DESC, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_expenses_category_active ON expenses (category, deleted_at);
@@ -158,7 +161,7 @@ async function readSettings(): Promise<Record<string, string>> {
 export async function loadExpenses(): Promise<Expense[]> {
   return getDatabase().getAllAsync<Expense>(
     `SELECT id, title, amount, quantity, unit, category, subcategory, date, paid_by AS paidBy,
-      notes, created_at AS createdAt
+      shop, notes, created_at AS createdAt
      FROM expenses
      WHERE deleted_at IS NULL
      ORDER BY date DESC, created_at DESC`
@@ -329,8 +332,8 @@ export async function addExpense(expense: Expense): Promise<void> {
   const updatedAt = expense.createdAt || new Date().toISOString();
   await getDatabase().runAsync(
     `INSERT INTO expenses
-      (id, title, amount, quantity, unit, category, subcategory, date, paid_by, notes, created_at, updated_at, deleted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      (id, title, amount, quantity, unit, category, subcategory, date, paid_by, shop, notes, created_at, updated_at, deleted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     expense.id,
     expense.title.trim(),
     expense.amount,
@@ -340,6 +343,7 @@ export async function addExpense(expense: Expense): Promise<void> {
     expense.subcategory,
     expense.date,
     expense.paidBy,
+    expense.shop?.trim() || '',
     expense.notes.trim(),
     expense.createdAt,
     updatedAt
@@ -353,8 +357,8 @@ export async function addExpenses(expenses: Expense[]): Promise<void> {
       const updatedAt = expense.createdAt || new Date().toISOString();
       await db.runAsync(
         `INSERT INTO expenses
-          (id, title, amount, quantity, unit, category, subcategory, date, paid_by, notes, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          (id, title, amount, quantity, unit, category, subcategory, date, paid_by, shop, notes, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         expense.id,
         expense.title.trim(),
         expense.amount,
@@ -364,6 +368,7 @@ export async function addExpenses(expenses: Expense[]): Promise<void> {
         expense.subcategory,
         expense.date,
         expense.paidBy,
+        expense.shop?.trim() || '',
         expense.notes.trim(),
         expense.createdAt,
         updatedAt
@@ -377,7 +382,7 @@ export async function updateExpense(expense: Expense): Promise<void> {
   const result = await getDatabase().runAsync(
     `UPDATE expenses
      SET title = ?, amount = ?, quantity = ?, unit = ?, category = ?, subcategory = ?,
-         date = ?, paid_by = ?, notes = ?, updated_at = ?
+         date = ?, paid_by = ?, shop = ?, notes = ?, updated_at = ?
      WHERE id = ? AND deleted_at IS NULL`,
     expense.title.trim(),
     expense.amount,
@@ -387,6 +392,7 @@ export async function updateExpense(expense: Expense): Promise<void> {
     expense.subcategory,
     expense.date,
     expense.paidBy,
+    expense.shop?.trim() || '',
     expense.notes.trim(),
     new Date().toISOString(),
     expense.id
@@ -469,8 +475,8 @@ export async function mergeBackup(
     for (const expense of backup.expenses) {
       const result = await db.runAsync(
         `INSERT OR IGNORE INTO expenses
-          (id, title, amount, quantity, unit, category, subcategory, date, paid_by, notes, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          (id, title, amount, quantity, unit, category, subcategory, date, paid_by, shop, notes, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         expense.id,
         expense.title,
         expense.amount,
@@ -480,6 +486,7 @@ export async function mergeBackup(
         expense.subcategory,
         expense.date,
         expense.paidBy,
+        expense.shop?.trim() || '',
         expense.notes,
         expense.createdAt,
         expense.createdAt || importTimestamp
@@ -501,7 +508,7 @@ export async function exportSyncSnapshot(): Promise<SyncSnapshot> {
     ),
     db.getAllAsync<SyncExpenseRecord>(
       `SELECT id, title, amount, quantity, unit, category, subcategory, date, paid_by AS paidBy,
-        notes, created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt
+        shop, notes, created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt
        FROM expenses`
     ),
   ]);
@@ -553,8 +560,8 @@ export async function applyMergedSyncSnapshot(
     for (const expense of merged.expenses) {
       await db.runAsync(
         `INSERT INTO expenses
-          (id, title, amount, quantity, unit, category, subcategory, date, paid_by, notes, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, title, amount, quantity, unit, category, subcategory, date, paid_by, shop, notes, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           amount = excluded.amount,
@@ -564,6 +571,7 @@ export async function applyMergedSyncSnapshot(
           subcategory = excluded.subcategory,
           date = excluded.date,
           paid_by = excluded.paid_by,
+          shop = excluded.shop,
           notes = excluded.notes,
           created_at = excluded.created_at,
           updated_at = excluded.updated_at,
@@ -577,6 +585,7 @@ export async function applyMergedSyncSnapshot(
         expense.subcategory,
         expense.date,
         expense.paidBy,
+        expense.shop?.trim() || '',
         expense.notes,
         expense.createdAt,
         expense.updatedAt,
