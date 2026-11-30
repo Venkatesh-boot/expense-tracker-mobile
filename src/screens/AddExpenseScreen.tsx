@@ -399,6 +399,7 @@ export function AddExpenseScreen({
             setUnit(suggestion.unit);
             selectCategory(suggestion.category);
           }
+          if (suggestion.shop) setShop(suggestion.shop);
           if (suggestion.date) setDate(suggestion.date);
           setScanFeedback({
             message: result.itemized

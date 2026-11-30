@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf';
 import 'pdfjs-dist/legacy/build/pdf.worker.js';
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { parseItemizedReceiptText, parseReceiptText } from './receiptParser';
 import type { ReceiptSuggestion } from './receiptParser';
 
@@ -115,10 +115,13 @@ async function scanPdfReceipt(): Promise<ReceiptScanResult | null> {
       );
       page.cleanup();
     }
-    const text = pages.join('\n').trim();
+    let text = pages.join('\n').trim();
+    if (!text && Platform.OS === 'android' && NativeModules.SafSync?.renderPdfPagesToImages) {
+      text = await ocrScannedPdfOnAndroid(file.uri);
+    }
     if (!text) {
       throw new Error(
-        'This PDF has no selectable text. For a scanned receipt, choose a photo or take a picture instead.'
+        'This PDF has no readable text. For a scanned receipt, try taking a photo or choosing an image instead.'
       );
     }
     const items = parseItemizedReceiptText(text);
@@ -127,5 +130,27 @@ async function scanPdfReceipt(): Promise<ReceiptScanResult | null> {
       : { suggestions: [parseReceiptText(text)], itemized: false };
   } finally {
     await loadingTask.destroy();
+  }
+}
+
+async function ocrScannedPdfOnAndroid(uri: string): Promise<string> {
+  const imageUris: string[] = await NativeModules.SafSync.renderPdfPagesToImages(uri, 5);
+  try {
+    const ocrTexts: string[] = [];
+    for (const imageUri of imageUris) {
+      const result = await TextRecognition.recognize(imageUri);
+      if (result.text.trim()) {
+        ocrTexts.push(result.text);
+      }
+    }
+    return ocrTexts.join('\n').trim();
+  } finally {
+    for (const imageUri of imageUris) {
+      try {
+        new File(imageUri).delete();
+      } catch {
+        // Best-effort cleanup of temp OCR images
+      }
+    }
   }
 }
